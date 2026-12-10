@@ -28,16 +28,23 @@ secret-run sign --file SIGNING_KEY -- example-signer --key-file "{SIGNING_KEY}" 
 While the command runs, `secret-run` relays its standard output and standard error and replaces
 each secret with `[REDACTED:NAME]`: the value itself; its base64, base64url, URL-encoded, hex,
 shell-quoted, JSON-escaped and backslash-escaped forms; the form with `\n` turned into newlines;
-and each line of a multi-line value. A value cut in two between writes is still caught. Values
-shorter than 8 bytes are not redacted (a warning says so). With a profile that has no secrets,
-the output is not relayed at all.
+and each line of a multi-line text value. A value cut in two between writes is still caught. With
+a profile that has no secrets, the output is not relayed at all.
+
+A value shorter than 8 bytes can be neither redacted nor told apart from other output, so
+`secret-run` stops before it starts the command and exits with 2. Do not declare a value that is
+not secret, such as the name of a key, as a secret. To pass a short secret anyway, declare
+`allow_short = true` on it: it is then passed, but not redacted or looked for, and a warning says
+so.
 
 When the command has ended, `secret-run` looks through the folders listed in the profile's
 `scan` for regular files that changed while it ran, including the contents of gzip files and
 of each member of zip files, for the same forms of each secret. For every secret it finds it
 prints the secret's name and the file (never the value) and exits with 86, whatever the
-command's own exit code was. Files outside `scan`, symbolic links and the files of other
-`secret-run` runs are not looked at.
+command's own exit code was, which it also prints. Files outside `scan`, symbolic links and the
+files of other `secret-run` runs are not looked at. Neither is a file that had changed in the
+second before the command started and has not changed since, such as one that the run before
+wrote. A `scan` folder that does not exist when the command ends is reported.
 
 A profile with secrets must list its `commands`. The command given to `secret-run` must be
 one of them, compared exactly as written (`example-deploy` does not match
@@ -52,7 +59,10 @@ SIGQUIT do not stop `secret-run`. It passes them on to the command's process gro
 terminal's foreground, where the terminal already sends its own signals to the command, it
 passes on only SIGTERM. Then it removes its files and looks at the files as usual.
 
-`secret-run check` reads the declaration and reports mistakes without reading any secret.
+`secret-run check` reads the declaration and reports mistakes without reading any secret. It
+also warns about a `scan` folder that does not exist and about a command in `commands` that is
+not found on the `PATH` that the commands get, either of which may be misspelled, and still
+exits with 0.
 
 The declaration is the file `secrets.toml` in the current directory or the nearest parent
 directory that has one.
@@ -95,6 +105,7 @@ commands = ["example-signer"]
   `secret-run` itself is killed before it can remove the file, the next run removes it.
 - Unknown keys are mistakes, so that a misspelled key does not silently do nothing.
 - A secret cannot also be in `passthrough`.
+- `allow_short = true` lets a secret be shorter than 8 bytes (see above).
 - `check`, `canary` and `hook` cannot be profile names.
 
 ## Canary runs

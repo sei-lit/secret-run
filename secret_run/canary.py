@@ -14,7 +14,7 @@ from secret_run import tempfiles
 from secret_run.declaration import Declaration, DeclarationError, Profile
 from secret_run.redact import variants
 from secret_run.runner import execute, scan_start
-from secret_run.scan import scan
+from secret_run.scan import scan, stamps
 
 RECORD = "secrets.canary.json"
 
@@ -44,9 +44,10 @@ def run(
     needles = {name: variants(value) for name, value in values.items()}
     folders = _outermost([*profile.scan, decl.path.parent, Path(tempfile.gettempdir()), *look_in])
     started = scan_start()
+    earlier = stamps(folders, started, skip=base)
     exit_code, streams = execute(decl, command, parent_env, files, values, needles, base)
     written = {name: sorted(stream for stream, found in streams.items() if name in found) for name in values}
-    found = scan(folders, started, needles, skip=base)
+    found = scan(folders, started, needles, skip=base, unchanged=earlier)
     for name, place in sorted({(name, _short(place, decl.path.parent)) for name, place in found}):
         written[name].append(place)
     for name, places in written.items():

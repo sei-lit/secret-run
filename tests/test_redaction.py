@@ -1,4 +1,6 @@
+import secrets
 import signal
+import time
 import unittest
 
 from secret_run.redact import Redactor, variants
@@ -74,6 +76,21 @@ class RedactorTest(unittest.TestCase):
     def test_values_shorter_than_eight_bytes_are_not_matched(self):
         self.assertEqual(variants(b"abc1234"), [])
 
+    def test_a_long_value_does_not_slow_the_relay_down(self):
+        # Design review: 20 MB of output took 10 s with a 1 MB value, and 0.14 s with a 2 KB one.
+        output = secrets.token_bytes(2 << 20)
+
+        def seconds(value: bytes) -> float:
+            redactor, started = Redactor({"VALUE": variants(value)}), time.perf_counter()
+            for i in range(0, len(output), 65536):
+                redactor.feed(output[i : i + 65536])
+            redactor.flush()
+            return time.perf_counter() - started
+
+        short = min(seconds(secrets.token_bytes(2048)) for _ in range(3))
+        long = min(seconds(secrets.token_bytes(1 << 20)) for _ in range(3))
+        self.assertLess(long, 20 * short)
+
 
 class RelayTest(unittest.TestCase):
     """secret-run between a command and its output."""
@@ -103,11 +120,24 @@ class RelayTest(unittest.TestCase):
             proc.stdout.close()
             self.assertEqual(proc.wait(timeout=20), 128 + signal.SIGPIPE)
 
-    def test_a_short_value_is_reported_because_it_is_not_redacted(self):
-        self.h.values_file.write_text(self.h.values_file.read_text().replace(self.h.values["DUMMY_PASS"].replace('"', '\\"'), "short"))
-        r = self.h.run("upload", "--", "true")
-        self.assertEqual(r.exit_code, 0, r.stderr)
+    def test_a_value_too_short_to_be_looked_for_stops_the_run_before_the_command_starts(self):
+        # Design review: a 7-byte password was only warned about, and then left in the output and in files.
+        self.h.values["DUMMY_PASS"] = "pw12345"
+        self.h.write_values()
+        marker = self.h.out / "ran"
+        r = self.h.run("upload", "--", "/bin/sh", "-c", f"touch {marker}")
+        self.assertEqual(r.exit_code, 2, r.stderr)
         self.assertIn(b"DUMMY_PASS is shorter than 8 bytes", r.stderr)
+        self.assertIn(b"allow_short", r.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_a_short_value_declared_with_allow_short_is_passed_and_reported_as_not_redacted(self):
+        self.h.values["DUMMY_PASS"] = "pw12345"
+        self.h.write_values()
+        self.h.declare(PROFILES, keys={"DUMMY_PASS": "allow_short = true"})
+        r = self.h.run("upload", "--", "/bin/sh", "-c", 'printf "%s\\n" "$DUMMY_PASS"')
+        self.assertEqual((r.exit_code, r.stdout), (0, b"pw12345\n"), r.stderr)
+        self.assertIn(b"DUMMY_PASS is shorter than 8 bytes, so it is not redacted or looked for", r.stderr)
 
 
 if __name__ == "__main__":

@@ -93,22 +93,35 @@ class Harness:
         for directory in (self.work, self.home, self.tmp, self.out):
             directory.mkdir()
         self.values = dummy_values()
+        self.raw: dict[str, tuple[bytes, bytes]] = {}
         self.values_file = self.root / "values.json"
-        self.values_file.write_text(json.dumps({self.ref(name): v for name, v in self.values.items()}))
         self.source_log = self.root / "source-calls.log"
+        self.write_values()
+
+    def put(self, name: str, value: bytes, end: bytes = b"\n") -> None:
+        """Store another secret, whose source prints value and then end."""
+        self.raw[name] = (value, end)
+        self.write_values()
+
+    def write_values(self) -> None:
+        stored: dict[str, object] = {self.ref(name): v for name, v in self.values.items()}
+        for name, (value, end) in self.raw.items():
+            stored[self.ref(name)] = {"b64": base64.b64encode(value).decode(), "end": end.hex()}
+        self.values_file.write_text(json.dumps(stored))
 
     @staticmethod
     def ref(name: str) -> str:
         return f"example-vault/{name}/credential"
 
-    def declare(self, profiles: str, as_file: tuple[str, ...] = ()) -> None:
-        """Write work/secrets.toml with every dummy value declared and the given profiles."""
+    def declare(self, profiles: str, as_file: tuple[str, ...] = (), keys: dict[str, str] | None = None) -> None:
+        """Write work/secrets.toml with every stored value declared, with the given keys, and the given profiles."""
         source = [sys.executable, str(FAKES / "fake_source.py"), str(self.values_file), str(self.source_log), "{ref}"]
         lines = ["version = 1", f"passthrough = {toml_list(PASSTHROUGH)}", 'default_source = "vault"', ""]
         lines += ["[sources.vault]", f"command = {toml_list(source)}", ""]
-        for name in self.values:
+        for name in [*self.values, *self.raw]:
             lines += [f"[secrets.{name}]", f'ref = "{self.ref(name)}"']
-            lines += ["as_file = true", ""] if name in as_file else [""]
+            lines += ["as_file = true"] if name in as_file else []
+            lines += [(keys or {}).get(name, ""), ""]
         self.write_declaration("\n".join(lines) + textwrap.dedent(profiles))
 
     def write_declaration(self, text: str) -> None:

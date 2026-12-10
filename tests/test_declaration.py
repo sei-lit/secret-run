@@ -36,6 +36,7 @@ MISTAKES = {
     "a secret name that is not an environment variable name": VALID.replace("API_TOKEN]", '"API-TOKEN"]'),
     "a passthrough entry that is not a list": VALID.replace('passthrough = ["PATH"]', 'passthrough = "PATH"'),
     "text that is not TOML": "version = = 1\n",
+    "allow_short that is not true or false": VALID.replace("[profiles.deploy]", 'allow_short = "yes"\n\n[profiles.deploy]'),
 }
 
 
@@ -48,6 +49,24 @@ class DeclarationTest(unittest.TestCase):
         r = self.h.run("check")
         self.assertEqual(r.exit_code, 0, r.stderr)
         self.assertIn(b"ok", r.stdout)
+
+    def test_check_warns_about_scan_folders_and_commands_that_are_not_there(self):
+        # Design review: check said ok for a misspelled scan folder.
+        self.h.write_declaration(
+            VALID.replace('commands = ["example-deploy"]', 'commands = ["example-deploy", "/bin/sh", "sh"]\nscan = [".", "./biuld"]')
+        )
+        r = self.h.run("check")
+        self.assertEqual(r.exit_code, 0, r.stderr)
+        self.assertIn(b"ok", r.stdout)
+        warnings = r.stderr.decode().splitlines()
+        self.assertEqual(len(warnings), 2, r.stderr)
+        self.assertIn(f"scan folder {self.h.work}/biuld does not exist", warnings[0])
+        self.assertIn("command 'example-deploy' is not found", warnings[1])
+
+    def test_check_looks_for_commands_on_the_path_that_they_get(self):
+        self.h.write_declaration(VALID.replace('passthrough = ["PATH"]', "passthrough = []").replace('"example-deploy"', '"sh"'))
+        r = self.h.run("check", parent_env={"PATH": "/nonexistent"})
+        self.assertEqual((r.exit_code, r.stderr), (0, b""))
 
     def test_the_declaration_is_found_in_a_parent_directory(self):
         self.h.write_declaration(VALID)
