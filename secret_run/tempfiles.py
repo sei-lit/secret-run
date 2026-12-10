@@ -1,5 +1,4 @@
-"""Files that hold secrets while a command runs: one directory per run, removed when the run ends,
-or by a later run when this one was killed before it could clean up."""
+"""Files that hold secrets while a command runs, one directory per run."""
 
 from __future__ import annotations
 
