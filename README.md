@@ -20,6 +20,13 @@ is then left out of the environment:
 secret-run sign --file SIGNING_KEY -- example-signer --key-file "{SIGNING_KEY}" build/app
 ```
 
+While the command runs, `secret-run` relays its standard output and standard error and replaces
+each secret with `[REDACTED:NAME]`: the value itself; its base64, base64url, URL-encoded, hex,
+shell-quoted, JSON-escaped and backslash-escaped forms; the form with `\n` turned into newlines;
+and each line of a multi-line value. A value cut in two between writes is still caught. Values
+shorter than 8 bytes are not redacted (a warning says so). With a profile that has no secrets,
+the output is not relayed at all.
+
 `secret-run check` reads the declaration and reports mistakes without reading any secret.
 
 The declaration is the file `secrets.toml` in the current directory or the nearest parent
