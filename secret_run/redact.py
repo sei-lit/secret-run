@@ -45,9 +45,10 @@ class Redactor:
     """Redacts a stream that arrives in chunks, including a value cut in two by a chunk boundary."""
 
     def __init__(self, needles: Mapping[str, Iterable[bytes]]):
-        pairs = [(form, b"[REDACTED:%s]" % name.encode()) for name, forms in needles.items() for form in forms]
+        pairs = [(form, name) for name, forms in needles.items() for form in forms]
         self._pairs = sorted(pairs, key=lambda pair: len(pair[0]), reverse=True)
         self._held = b""
+        self.found: set[str] = set()
 
     def feed(self, chunk: bytes) -> bytes:
         data = self._held + chunk
@@ -60,8 +61,10 @@ class Redactor:
         return self._replace(rest)
 
     def _replace(self, data: bytes) -> bytes:
-        for form, mark in self._pairs:
-            data = data.replace(form, mark)
+        for form, name in self._pairs:
+            if form in data:
+                data = data.replace(form, b"[REDACTED:%s]" % name.encode())
+                self.found.add(name)
         return data
 
     def _start_of_a_value(self, data: bytes) -> int:

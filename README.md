@@ -5,6 +5,7 @@ Pass secrets only to the commands that declare them, and redact them from output
 
 ```sh
 secret-run <profile> [--file NAME]... -- <command> [args...]
+secret-run canary <profile> [--file NAME]... [--look-in DIR]... -- <command> [args...]
 secret-run check
 secret-run hook
 ```
@@ -93,6 +94,33 @@ commands = ["example-signer"]
 - A secret cannot also be in `passthrough`.
 - `check`, `canary` and `hook` cannot be profile names.
 
+## Canary runs
+
+`secret-run canary <profile> -- <command>` runs the command as `secret-run <profile>` would,
+but gives it a fake value, made for this run, for each of the profile's secrets. It then
+records where the command wrote each fake value: standard output, standard error, and the
+files that changed while it ran, including the contents of gzip and zip files. Run it when you
+add a profile or a command, and again when the command changes, to learn which folders the
+profile should `scan`.
+
+```sh
+secret-run canary deploy --look-in ~ -- example-deploy --dry-run
+```
+
+- It looks in the profile's `scan` folders, the folder of the declaration and the temporary
+  folder. Each `--look-in DIR` adds a folder; `--look-in ~` adds your home folder, which can
+  take a while.
+- The record is `secrets.canary.json` next to the declaration, with one entry per profile:
+  the command, its exit code, the places it looked in, and where each secret was written.
+  Paths under the declaration's folder start with `.`, and paths under your home with `~`.
+  It says nothing about places that are not in `looked_in`.
+- It does not run the source commands or write the hook's index. Its exit code is the
+  command's: a value found in a file is what a canary run is for, so it never exits with 86.
+- A fake value is a random token, or for a secret passed as a file, a private key in PEM form
+  that is not a valid key. A command that checks the value, for example by parsing the key or
+  signing in to a server with the token, may fail before it writes anything; the record then
+  shows only what it wrote before that.
+
 ## Claude Code hook
 
 Output that `secret-run` relays is redacted, but a value can still reach an AI agent later, when
@@ -161,8 +189,17 @@ What the hook does not cover, according to Claude Code's hooks documentation:
 | --- | --- |
 | the command's code | the command ran; 128 + N when it was killed by signal N |
 | 86 | the command ran, and a secret was found in a file it wrote |
-| 2 | the command did not start: a mistake in the arguments or the declaration, or a secret could not be read |
+| 2 | the command did not start: a mistake in the arguments or the declaration, or a secret could not be read; or a canary run could not write its record |
 | 126, 127 | the command could not be executed, or was not found |
+
+## Install with Nix
+
+The repository is a flake whose default package is `secret-run`, built with Python 3.12:
+
+```sh
+nix run . -- check          # from a clone, without installing
+nix profile add .           # put secret-run on your PATH (nix profile install . on older Nix)
+```
 
 ## Development
 

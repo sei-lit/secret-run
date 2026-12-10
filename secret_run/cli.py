@@ -6,13 +6,14 @@ import os
 import sys
 from pathlib import Path
 
-from secret_run import declaration, hook, runner
+from secret_run import canary, declaration, hook, runner
 from secret_run.declaration import DeclarationError
 from secret_run.source import FetchError
 from secret_run.tempfiles import SecretFileError
 
 USAGE = """\
 usage: secret-run <profile> [--file NAME]... -- <command> [args...]
+       secret-run canary <profile> [--file NAME]... [--look-in DIR]... -- <command> [args...]
        secret-run check
        secret-run hook
 """
@@ -35,7 +36,8 @@ def main(argv: list[str] | None = None) -> int:
             decl = declaration.load(declaration.find(Path.cwd()))
             print(f"{decl.path}: ok, {len(decl.profiles)} profiles and {len(decl.secrets)} secrets")
             return 0
-        profile_name, files, command = parse_run(args)
+        is_canary = args[:1] == ["canary"]
+        profile_name, files, look_in, command = parse_run(args[1:] if is_canary else args, is_canary)
         decl = declaration.load(declaration.find(Path.cwd()))
         profile = decl.profiles.get(profile_name)
         if profile is None:
@@ -48,6 +50,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise UsageError(f"--file {name}: profile {profile_name!r} does not have the secret {name!r}")
             if not any("{" + name + "}" in arg for arg in command[1:]):
                 raise UsageError(f"--file {name}: no argument of the command contains {{{name}}}")
+        if is_canary:
+            return canary.run(decl, profile, command, os.environ, files, look_in)
         return runner.run(decl, profile, command, os.environ, files)
     except UsageError as e:
         sys.stderr.write(f"secret-run: {e}\n{USAGE}")
@@ -57,25 +61,27 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_NOT_STARTED
 
 
-def parse_run(args: list[str]) -> tuple[str, set[str], list[str]]:
+def parse_run(args: list[str], is_canary: bool = False) -> tuple[str, set[str], list[Path], list[str]]:
     if "--" not in args:
         raise UsageError("put -- between the profile and the command")
     cut = args.index("--")
     head, command = iter(args[:cut]), args[cut + 1 :]
-    profiles, files = [], set()
+    profiles, files, look_in = [], [], []
+    options = {"--file": files, "--look-in": look_in} if is_canary else {"--file": files}
     for arg in head:
-        if arg == "--file":
-            files.add(next(head, ""))
-        elif arg.startswith("--file="):
-            files.add(arg.removeprefix("--file="))
+        option, equals, value = arg.partition("=")
+        if option in options:
+            options[option].append(value if equals else next(head, ""))
         elif arg.startswith("-"):
             raise UsageError(f"unknown option {arg}")
         else:
             profiles.append(arg)
     if "" in files:
         raise UsageError("--file needs the name of a secret")
+    if "" in look_in:
+        raise UsageError("--look-in needs a folder")
     if len(profiles) != 1:
         raise UsageError("give exactly one profile before --")
     if not command:
         raise UsageError("give a command after --")
-    return profiles[0], files, command
+    return profiles[0], set(files), [Path(folder).expanduser() for folder in look_in], command
