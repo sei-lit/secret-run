@@ -117,7 +117,9 @@ class Harness:
     def child(self, *args: str) -> list[str]:
         return [sys.executable, str(FAKES / "fake_child.py"), *args]
 
-    def start(self, *args: str, parent_env: dict[str, str] | None = None, cwd: Path | None = None) -> subprocess.Popen:
+    def start(
+        self, *args: str, parent_env: dict[str, str] | None = None, cwd: Path | None = None, stdin: int = subprocess.DEVNULL
+    ) -> subprocess.Popen:
         env = {"PATH": SYSTEM_PATH, "HOME": str(self.home), "TMPDIR": str(self.tmp), "PYTHONPATH": str(REPO)}
         env.update(parent_env or {})
         # A new session has no terminal, as under CI or a tool that runs commands for an agent.
@@ -125,15 +127,18 @@ class Harness:
             [sys.executable, "-m", "secret_run", *args],
             cwd=cwd or self.work,
             env=env,
-            stdin=subprocess.DEVNULL,
+            stdin=stdin,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=True,
         )
 
-    def run(self, *args: str, parent_env: dict[str, str] | None = None, cwd: Path | None = None) -> Result:
-        with self.start(*args, parent_env=parent_env, cwd=cwd) as proc:
-            stdout, stderr = proc.communicate(timeout=60)
+    def run(
+        self, *args: str, parent_env: dict[str, str] | None = None, cwd: Path | None = None, input: bytes | None = None
+    ) -> Result:
+        stdin = subprocess.DEVNULL if input is None else subprocess.PIPE
+        with self.start(*args, parent_env=parent_env, cwd=cwd, stdin=stdin) as proc:
+            stdout, stderr = proc.communicate(input, timeout=60)
         return Result(proc.returncode, stdout, stderr)
 
     def wait_for_file(self, path: Path, timeout: float = 20) -> None:

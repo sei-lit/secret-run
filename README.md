@@ -6,6 +6,7 @@ Pass secrets only to the commands that declare them, and redact them from output
 ```sh
 secret-run <profile> [--file NAME]... -- <command> [args...]
 secret-run check
+secret-run hook
 ```
 
 `secret-run <profile> -- <command>` reads the secrets of the profile and starts the command
@@ -90,7 +91,69 @@ commands = ["example-signer"]
   `secret-run` itself is killed before it can remove the file, the next run removes it.
 - Unknown keys are mistakes, so that a misspelled key does not silently do nothing.
 - A secret cannot also be in `passthrough`.
-- `check` and `canary` cannot be profile names.
+- `check`, `canary` and `hook` cannot be profile names.
+
+## Claude Code hook
+
+Output that `secret-run` relays is redacted, but a value can still reach an AI agent later, when
+the agent reads a log or a file that a command wrote. `secret-run hook` is a `PostToolUse` hook
+for Claude Code that replaces such values in a tool's result before Claude reads it.
+
+Each run with secrets records an index of the forms that `secret-run` redacts, under
+`~/.local/state/secret-run/`. For each form it holds the HMAC-SHA256, under a random key made
+once for you, of the whole form and of its first 8 bytes, but never the value or a form of it.
+The folder is readable only by you (mode 700, files 600), and an index that no run has written
+for 30 days is removed.
+
+The hook reads the event that Claude Code passes on standard input. When the tool's result
+contains a whole form of a recorded secret, it prints the same result with each form replaced by
+`[REDACTED:NAME]`, as `updatedToolOutput`, which Claude Code gives to Claude instead of the
+original. Otherwise it prints nothing.
+
+Add this to a Claude Code settings file, such as `~/.claude/settings.json`. With no `matcher`
+the hook runs after every tool, not only `Bash`, and returns each result in the shape it got.
+It has been tried with Claude Code 2.1.340 on `Bash` and `Read` results; the documentation
+does not give the shapes of the other tools' results. `secret-run` must be on the `PATH` that
+Claude Code starts hooks with.
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          { "type": "command", "command": "secret-run", "args": ["hook"] }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The key is readable by you, and so by an agent that runs as you. With the key, the index can be
+checked against guesses, which finds a short value. To keep Claude Code's tools away from the
+key, also add a deny rule (a check on paths, which a command can get around):
+
+```json
+{
+  "permissions": {
+    "deny": ["Read(~/.local/state/secret-run/**)"]
+  }
+}
+```
+
+What the hook does not cover, according to Claude Code's hooks documentation:
+
+- A tool call that fails, such as a `Bash` command that exits with a code other than 0
+  (including 86), runs `PostToolUseFailure` hooks instead, which cannot replace the result.
+- It changes only what Claude reads. Files the tool wrote and telemetry such as OpenTelemetry
+  keep the original.
+- Lines that the `Monitor` tool feeds to Claude from a command running in the background. The
+  documentation describes no hook that can replace them.
+- A value cut in two, for example where a long result is shortened, is not found: only whole
+  forms are.
+- When a `Bash` result is too long, Claude gets the path of a file that holds it and a preview.
+  When Claude reads that file with `Read`, the hook replaces the values in it.
 
 ## Exit codes
 

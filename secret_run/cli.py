@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from secret_run import declaration, runner
+from secret_run import declaration, hook, runner
 from secret_run.declaration import DeclarationError
 from secret_run.source import FetchError
 from secret_run.tempfiles import SecretFileError
@@ -14,6 +14,7 @@ from secret_run.tempfiles import SecretFileError
 USAGE = """\
 usage: secret-run <profile> [--file NAME]... -- <command> [args...]
        secret-run check
+       secret-run hook
 """
 EXIT_NOT_STARTED = 2
 
@@ -27,6 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     if args[:1] in (["-h"], ["--help"]):
         sys.stdout.write(USAGE)
         return 0
+    if args == ["hook"]:
+        return hook.main(sys.stdin.buffer, sys.stdout)
     try:
         if args == ["check"]:
             decl = declaration.load(declaration.find(Path.cwd()))

@@ -32,6 +32,7 @@ MISTAKES = {
     "a source command without {ref}": VALID.replace('"{ref}"', '"fixed"'),
     "a profile with secrets but no commands": VALID.replace('commands = ["example-deploy"]\n', ""),
     "a reserved profile name": VALID.replace("[profiles.deploy]", "[profiles.check]"),
+    "the profile name of the hook": VALID.replace("[profiles.deploy]", "[profiles.hook]"),
     "a secret name that is not an environment variable name": VALID.replace("API_TOKEN]", '"API-TOKEN"]'),
     "a passthrough entry that is not a list": VALID.replace('passthrough = ["PATH"]', 'passthrough = "PATH"'),
     "text that is not TOML": "version = = 1\n",
