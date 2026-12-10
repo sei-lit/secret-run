@@ -5,9 +5,12 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 from collections.abc import Collection, Mapping, Sequence
+from typing import BinaryIO
 
 from secret_run import tempfiles
+from secret_run.redact import MIN_LENGTH, Redactor, variants
 from secret_run.declaration import Declaration, Profile
 from secret_run.environment import build_env
 from secret_run.source import CommandSource, FetchError
@@ -34,6 +37,10 @@ def run(
     base = tempfiles.base_dir()
     tempfiles.remove_abandoned(base)
     values = fetch_secrets(decl, profile)
+    needles = {name: variants(value) for name, value in values.items()}
+    for name, value in values.items():
+        if len(value) < MIN_LENGTH:
+            sys.stderr.write(f"secret-run: {name} is shorter than {MIN_LENGTH} bytes, so it is not redacted\n")
     run_dir = None
     try:
         env_values, paths = {}, {}
@@ -47,7 +54,7 @@ def run(
             else:
                 env_values[name] = os.fsdecode(value)
         argv = [command[0], *(_fill_paths(arg, paths) for arg in command[1:])]
-        return start_and_wait(argv, build_env(parent_env, decl.passthrough, env_values))
+        return start_and_wait(argv, build_env(parent_env, decl.passthrough, env_values), needles)
     finally:
         if run_dir:
             run_dir.remove()
@@ -59,16 +66,45 @@ def _fill_paths(arg: str, paths: Mapping[str, str]) -> str:
     return arg
 
 
-def start_and_wait(argv: Sequence[str], env: Mapping[str, str]) -> int:
+def start_and_wait(argv: Sequence[str], env: Mapping[str, str], needles: Mapping[str, list[bytes]]) -> int:
+    """With no secrets there is nothing to redact, and the command keeps the terminal as its output."""
+    pipe = subprocess.PIPE if needles else None
     try:
-        child = subprocess.Popen(argv, env=env)
+        child = subprocess.Popen(argv, env=env, stdout=pipe, stderr=pipe)
     except FileNotFoundError:
         sys.stderr.write(f"secret-run: {argv[0]}: command not found\n")
         return 127
     except OSError as e:
         sys.stderr.write(f"secret-run: {argv[0]}: {e.strerror}\n")
         return 126
-    return exit_status(child.wait())
+    relays = [
+        threading.Thread(target=_relay, args=(stream, fd, Redactor(needles)), daemon=True)
+        for stream, fd in ((child.stdout, 1), (child.stderr, 2))
+        if stream is not None
+    ]
+    for relay in relays:
+        relay.start()
+    returncode = child.wait()
+    for relay in relays:
+        relay.join()
+    return exit_status(returncode)
+
+
+def _relay(stream: BinaryIO, fd: int, redactor: Redactor) -> None:
+    try:
+        while chunk := os.read(stream.fileno(), 65536):
+            _write_all(fd, redactor.feed(chunk))
+        _write_all(fd, redactor.flush())
+    except BrokenPipeError:
+        pass  # Closing our end below gives the command the same broken pipe it would get without us.
+    finally:
+        stream.close()
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view) :]
 
 
 def exit_status(returncode: int) -> int:
