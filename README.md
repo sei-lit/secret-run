@@ -1,6 +1,9 @@
 # secret-run
 Pass secrets only to the commands that declare them, and redact them from output and written files
 
+It has not yet been used with a real secret manager's command line or a real build tool. The
+tests run with dummy values and fake commands only.
+
 ## Usage
 
 ```sh
