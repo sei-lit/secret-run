@@ -12,7 +12,7 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from typing import BinaryIO
 
-from secret_run import tempfiles
+from secret_run import index, tempfiles
 from secret_run.declaration import Declaration, Profile
 from secret_run.environment import build_env
 from secret_run.redact import MIN_LENGTH, Redactor, variants
@@ -46,6 +46,11 @@ def run(
     base = tempfiles.base_dir()
     tempfiles.remove_abandoned(base)
     values = fetch_secrets(decl, profile)
+    if values:
+        try:
+            index.record(values)
+        except (OSError, index.StateError) as e:
+            sys.stderr.write(f"secret-run: the hook will not find these secrets, as their index could not be written: {e}\n")
     needles = {name: variants(value) for name, value in values.items()}
     for name, value in values.items():
         if len(value) < MIN_LENGTH:

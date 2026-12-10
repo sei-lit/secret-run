@@ -9,7 +9,7 @@ from pathlib import Path
 
 FILE_NAME = "secrets.toml"
 VERSION = 1
-RESERVED_PROFILES = frozenset({"check", "canary"})
+RESERVED_PROFILES = frozenset({"check", "canary", "hook"})
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
