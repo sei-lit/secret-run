@@ -16,7 +16,7 @@ from typing import BinaryIO
 from secret_run import index, tempfiles
 from secret_run.declaration import Declaration, Profile
 from secret_run.environment import build_env
-from secret_run.redact import MIN_LENGTH, Redactor, variants
+from secret_run.redact import MIN_LENGTH, Redactor, json_strings, secret_forms
 from secret_run.scan import scan
 from secret_run.source import CommandSource, FetchError
 
@@ -32,6 +32,10 @@ def fetch_secrets(decl: Declaration, profile: Profile) -> dict[str, bytes]:
         secret = decl.secrets[name]
         try:
             values[name] = CommandSource(secret.source, decl.sources[secret.source]).fetch(secret.ref)
+            if secret.json_fields:
+                json_strings(values[name])
+        except ValueError:
+            raise FetchError(f"secret {name}: json_fields is set, but the value is not JSON") from None
         except FetchError as e:
             raise FetchError(f"secret {name}: {e}") from None
     return values
@@ -47,15 +51,19 @@ def run(
     base = tempfiles.base_dir()
     tempfiles.remove_abandoned(base)
     values = fetch_secrets(decl, profile)
+    needles = {name: secret_forms(value, decl.secrets[name].json_fields) for name, value in values.items()}
     if values:
         try:
-            index.record(values)
+            index.record(needles)
         except (OSError, index.StateError) as e:
             sys.stderr.write(f"secret-run: the hook will not find these secrets, as their index could not be written: {e}\n")
-    needles = {name: variants(value) for name, value in values.items()}
     for name, value in values.items():
         if len(value) < MIN_LENGTH:
             sys.stderr.write(f"secret-run: {name} is shorter than {MIN_LENGTH} bytes, so it is not redacted or looked for\n")
+        elif decl.secrets[name].json_fields:
+            short = sum(len(part) < MIN_LENGTH for part in json_strings(value))
+            if short:
+                sys.stderr.write(f"secret-run: {short} string(s) in {name} are shorter than {MIN_LENGTH} bytes, so they are not redacted or looked for\n")
     started = scan_start()
     exit_code, _ = execute(decl, command, parent_env, files, values, needles, base)
     found = scan(profile.scan, started, needles, skip=base) if needles else []

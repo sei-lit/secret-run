@@ -24,6 +24,7 @@ class Secret:
     ref: str
     source: str
     as_file: bool
+    json_fields: bool = False
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,7 @@ def _parse(path: Path, data: dict) -> Declaration:
         _env_name(name, where)
         if name in passthrough:
             raise DeclarationError(f"{where} is also in passthrough, so the parent's copy could reach any command")
-        _keys(table, where, {"ref", "source", "as_file"}, {"ref"})
+        _keys(table, where, {"ref", "source", "as_file", "json_fields"}, {"ref"})
         source = table.get("source", default_source)
         if source is None:
             raise DeclarationError(f"{where} has no source and there is no default_source")
@@ -95,7 +96,10 @@ def _parse(path: Path, data: dict) -> Declaration:
         as_file = table.get("as_file", False)
         if not isinstance(as_file, bool):
             raise DeclarationError(f"{where}.as_file must be true or false")
-        secrets[name] = Secret(name, _string(table["ref"], f"{where}.ref"), source, as_file)
+        json_fields = table.get("json_fields", False)
+        if not isinstance(json_fields, bool):
+            raise DeclarationError(f"{where}.json_fields must be true or false")
+        secrets[name] = Secret(name, _string(table["ref"], f"{where}.ref"), source, as_file, json_fields)
 
     profiles = {}
     for name, table in _tables(data, "profiles"):

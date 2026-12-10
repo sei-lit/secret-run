@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 
-from secret_run.redact import MIN_LENGTH, variants
+from secret_run.redact import MIN_LENGTH
 
 HEAD = MIN_LENGTH
 KEEP_SECONDS = 30 * 24 * 60 * 60
@@ -31,17 +31,19 @@ def state_dir() -> Path:
     return Path.home() / ".local" / "state" / "secret-run"
 
 
-def record(values: Mapping[str, bytes]) -> None:
-    """Write an index for each value, and remove the indexes that no run has written for KEEP_SECONDS."""
+def record(needles: Mapping[str, list[bytes]]) -> None:
+    """Write an index of each secret's forms, and remove the indexes that no run has written for KEEP_SECONDS."""
     directory = state_dir()
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     _check(directory)
     key = _key(directory)
-    for name, value in values.items():
+    for name, all_forms in needles.items():
         # Whole forms, not overlapping windows: with the key, windows that start in known text (a key's armor) give away the rest.
-        forms = [[_mac(key, form[:HEAD]), len(form), _mac(key, form)] for form in _forms(value)]
+        forms = _text_forms(all_forms)
         if forms:
-            _write(directory / (_mac(key, name.encode() + b"\0" + value) + SUFFIX), json.dumps({"name": name, "forms": forms}))
+            entry = [[_mac(key, form[:HEAD]), len(form), _mac(key, form)] for form in forms]
+            identity = name.encode() + b"\0" + b"\0".join(sorted(forms))
+            _write(directory / (_mac(key, identity) + SUFFIX), json.dumps({"name": name, "forms": entry}))
     expired = time.time() - KEEP_SECONDS
     for path in directory.iterdir():
         with suppress(FileNotFoundError):
@@ -49,15 +51,15 @@ def record(values: Mapping[str, bytes]) -> None:
                 path.unlink()
 
 
-def _forms(value: bytes) -> list[bytes]:
-    forms = []
-    for form in variants(value):
+def _text_forms(forms: list[bytes]) -> list[bytes]:
+    text = []
+    for form in forms:
         try:
             form.decode()
         except UnicodeDecodeError:
             continue  # A form that is not UTF-8 cannot appear as itself in the text of a tool's result.
-        forms.append(form)
-    return forms
+        text.append(form)
+    return text
 
 
 def _check(directory: Path) -> None:

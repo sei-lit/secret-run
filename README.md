@@ -71,6 +71,10 @@ command = ["example-cli", "read", "{ref}"]          # prints the value of {ref}
 ref = "example-vault/api/token"
 # source = "vault"                                   # defaults to default_source
 
+[secrets.REVIEW_CONTACT]
+ref = "example-vault/review/contact"
+json_fields = true                                   # also redact each field of this JSON object
+
 [secrets.SIGNING_KEY]
 ref = "example-vault/signing/private-key"
 as_file = true                                       # the environment gets a path, not the value
@@ -95,6 +99,11 @@ commands = ["example-signer"]
   `secret-run` itself is killed before it can remove the file, the next run removes it.
 - Unknown keys are mistakes, so that a misspelled key does not silently do nothing.
 - A secret cannot also be in `passthrough`.
+- With `json_fields = true`, the value must be JSON, and each string value in it (not the keys)
+  is redacted and looked for too, in all its forms, like a secret of its own. Use it for a
+  record of personal fields, such as a contact (name, email, phone), that a command prints one
+  field at a time. Strings shorter than 8 bytes are not redacted (a warning says how many). A
+  canary run gives such a secret a token, not JSON.
 - `check`, `canary` and `hook` cannot be profile names.
 
 ## Canary runs

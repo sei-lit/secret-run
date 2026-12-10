@@ -41,6 +41,35 @@ def variants(value: bytes) -> list[bytes]:
     return sorted({form for form in forms if len(form) >= MIN_LENGTH}, key=len, reverse=True)
 
 
+def json_strings(value: bytes) -> list[bytes]:
+    """Every string value in a JSON document, for a secret whose fields are secrets on their own.
+
+    Not the keys: they are field names ("email"), the same in every such secret and in the text around it.
+    """
+    found: list[bytes] = []
+
+    def walk(item) -> None:
+        if isinstance(item, str):
+            found.append(item.encode())
+        elif isinstance(item, list):
+            for element in item:
+                walk(element)
+        elif isinstance(item, dict):
+            for element in item.values():
+                walk(element)
+
+    walk(json.loads(value))
+    return found
+
+
+def secret_forms(value: bytes, json_fields: bool = False) -> list[bytes]:
+    """The forms to redact for one secret: those of its value, and with json_fields those of each string in it."""
+    if not json_fields:
+        return variants(value)
+    forms = {form for part in (value, *json_strings(value)) for form in variants(part)}
+    return sorted(forms, key=len, reverse=True)
+
+
 class Redactor:
     """Redacts a stream that arrives in chunks, including a value cut in two by a chunk boundary."""
 
