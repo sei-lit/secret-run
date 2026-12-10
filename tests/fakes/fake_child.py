@@ -13,6 +13,10 @@
 --still-there NAME OUT
                       write "present" to OUT if the file named by $NAME can still be read, else "missing"
 --kill-parent         kill the process that started it with SIGKILL
+--background-write SECONDS PATH
+                      leave a process running, with no stdout or stderr, that writes the value of
+                      $DUMMY_TOKEN to PATH after SECONDS
+--sleep SECONDS       sleep before exiting
 --exit N              exit with status N
 """
 
@@ -41,6 +45,8 @@ parser.add_argument("--still-there", nargs=2)
 parser.add_argument("--kill-parent", action="store_true")
 parser.add_argument("--mkfifo")
 parser.add_argument("--write-bytes", nargs=2)
+parser.add_argument("--background-write", nargs=2)
+parser.add_argument("--sleep", type=float, default=0)
 parser.add_argument("--exit", type=int, default=0)
 args = parser.parse_args()
 role = "grandchild" if args.grandchild else "child"
@@ -129,7 +135,12 @@ if args.write_bytes:
     path, data = args.write_bytes
     with open(path, "wb") as f:
         f.write(bytes.fromhex(data))
+if args.background_write:
+    seconds, path = args.background_write
+    writer = f"import os, time; time.sleep({float(seconds)}); open({path!r}, 'w').write(os.environ['DUMMY_TOKEN'])"
+    subprocess.Popen([sys.executable, "-c", writer], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 if args.kill_parent:
     os.kill(os.getppid(), signal.SIGKILL)
     time.sleep(0.5)
+time.sleep(args.sleep)
 sys.exit(args.exit)

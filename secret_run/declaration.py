@@ -31,6 +31,7 @@ class Profile:
     name: str
     secrets: tuple[str, ...]
     scan: tuple[Path, ...]
+    commands: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -101,13 +102,16 @@ def _parse(path: Path, data: dict) -> Declaration:
         where = f"profiles.{name}"
         if not _PROFILE_NAME.fullmatch(name) or name in RESERVED_PROFILES:
             raise DeclarationError(f"{where}: {name!r} cannot be a profile name")
-        _keys(table, where, {"secrets", "scan"}, set())
+        _keys(table, where, {"secrets", "scan", "commands"}, set())
         names = _strings(table.get("secrets", []), f"{where}.secrets")
         for secret in names:
             if secret not in secrets:
                 raise DeclarationError(f"{where}.secrets names {secret!r}, which is not in [secrets]")
         scan = tuple(path.parent / Path(d).expanduser() for d in _strings(table.get("scan", []), f"{where}.scan"))
-        profiles[name] = Profile(name, names, scan)
+        commands = _strings(table.get("commands", []), f"{where}.commands")
+        if names and not commands:
+            raise DeclarationError(f"{where} has secrets, so it must list the commands that may receive them")
+        profiles[name] = Profile(name, names, scan, commands)
 
     return Declaration(path, passthrough, sources, secrets, profiles)
 

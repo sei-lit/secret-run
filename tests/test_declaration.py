@@ -15,6 +15,7 @@ ref = "example-vault/api/token"
 
 [profiles.deploy]
 secrets = ["API_TOKEN"]
+commands = ["example-deploy"]
 """
 
 MISTAKES = {
@@ -29,6 +30,7 @@ MISTAKES = {
     "a secret without a source": VALID.replace('default_source = "vault"\n', ""),
     "a source that is not declared": VALID.replace('default_source = "vault"', 'default_source = "other"'),
     "a source command without {ref}": VALID.replace('"{ref}"', '"fixed"'),
+    "a profile with secrets but no commands": VALID.replace('commands = ["example-deploy"]\n', ""),
     "a reserved profile name": VALID.replace("[profiles.deploy]", "[profiles.check]"),
     "a secret name that is not an environment variable name": VALID.replace("API_TOKEN]", '"API-TOKEN"]'),
     "a passthrough entry that is not a list": VALID.replace('passthrough = ["PATH"]', 'passthrough = "PATH"'),

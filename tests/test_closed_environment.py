@@ -3,9 +3,9 @@ import secrets
 import signal
 import unittest
 
-from tests.harness import ENV, Harness
+from tests.harness import COMMANDS, ENV, Harness
 
-PROFILES = """
+PROFILES = f"""
 [profiles.none]
 
 [profiles.build]
@@ -13,6 +13,7 @@ secrets = []
 
 [profiles.upload]
 secrets = ["DUMMY_TOKEN", "DUMMY_PASS"]
+commands = {COMMANDS}
 """
 
 

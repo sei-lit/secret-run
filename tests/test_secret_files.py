@@ -6,13 +6,14 @@ import stat
 import unittest
 from pathlib import Path
 
-from tests.harness import Harness
+from tests.harness import COMMANDS, Harness
 
-PROFILES = """
+PROFILES = f"""
 [profiles.none]
 
 [profiles.sign]
 secrets = ["DUMMY_PEM", "DUMMY_ESCAPED_PEM", "DUMMY_TOKEN"]
+commands = {COMMANDS}
 """
 KEYS = ("DUMMY_PEM", "DUMMY_ESCAPED_PEM")
 

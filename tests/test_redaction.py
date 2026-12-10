@@ -2,13 +2,14 @@ import signal
 import unittest
 
 from secret_run.redact import Redactor, variants
-from tests.harness import Harness, leak_forms
+from tests.harness import COMMANDS, Harness, leak_forms
 
-PROFILES = """
+PROFILES = f"""
 [profiles.none]
 
 [profiles.upload]
 secrets = ["DUMMY_PEM", "DUMMY_ESCAPED_PEM", "DUMMY_TOKEN", "DUMMY_PASS"]
+commands = {COMMANDS}
 """
 
 

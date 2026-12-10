@@ -3,22 +3,26 @@ import struct
 import time
 import unittest
 
-from tests.harness import Harness
+from tests.harness import COMMANDS, Harness
 
-PROFILES = """
+PROFILES = f"""
 [profiles.upload]
 secrets = ["DUMMY_ESCAPED_PEM", "DUMMY_TOKEN", "DUMMY_PASS"]
+commands = {COMMANDS}
 scan = [".", "~"]
 
 [profiles.unscanned]
 secrets = ["DUMMY_TOKEN"]
+commands = {COMMANDS}
 
 [profiles.sign]
 secrets = ["DUMMY_PEM"]
+commands = {COMMANDS}
 
 [profiles.sign-scanning-tmp]
 secrets = ["DUMMY_PEM"]
-scan = ["{tmp}"]
+commands = {COMMANDS}
+scan = ["{{tmp}}"]
 """
 REPORT = re.compile(rb"^secret-run: (\w+) was written to (.+)$", re.MULTILINE)
 

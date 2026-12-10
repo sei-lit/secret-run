@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from typing import BinaryIO
 
 from secret_run import tempfiles
@@ -18,6 +20,9 @@ from secret_run.scan import scan
 from secret_run.source import CommandSource, FetchError
 
 EXIT_FOUND = 86
+# How long to wait, after the command has ended, for what it started in the background.
+GRACE_SECONDS = 5
+FORWARDED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 
 
 def fetch_secrets(decl: Declaration, profile: Profile) -> dict[str, bytes]:
@@ -79,8 +84,10 @@ def _fill_paths(arg: str, paths: Mapping[str, str]) -> str:
 def start_and_wait(argv: Sequence[str], env: Mapping[str, str], needles: Mapping[str, list[bytes]]) -> int:
     """With no secrets there is nothing to redact, and the command keeps the terminal as its output."""
     pipe = subprocess.PIPE if needles else None
+    # Not in a terminal's foreground: a command outside that group is stopped when it reads the terminal.
+    own_group = not _in_the_foreground_of_a_terminal()
     try:
-        child = subprocess.Popen(argv, env=env, stdout=pipe, stderr=pipe)
+        child = subprocess.Popen(argv, env=env, stdout=pipe, stderr=pipe, process_group=0 if own_group else None)
     except FileNotFoundError:
         sys.stderr.write(f"secret-run: {argv[0]}: command not found\n")
         return 127
@@ -94,10 +101,60 @@ def start_and_wait(argv: Sequence[str], env: Mapping[str, str], needles: Mapping
     ]
     for relay in relays:
         relay.start()
-    returncode = child.wait()
+    with _forwarding_signals(child, own_group):
+        returncode = child.wait()
+        deadline = time.monotonic() + GRACE_SECONDS
+        if own_group and not _group_ended(child.pid, deadline):
+            sys.stderr.write(
+                f"secret-run: what {argv[0]} started was still running {GRACE_SECONDS} s after it ended;"
+                " files written after this are not looked at\n"
+            )
     for relay in relays:
-        relay.join()
+        relay.join(max(deadline - time.monotonic(), 0))
     return exit_status(returncode)
+
+
+def _in_the_foreground_of_a_terminal() -> bool:
+    try:
+        tty = os.open("/dev/tty", os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        return os.tcgetpgrp(tty) == os.getpgrp()
+    except OSError:
+        return False
+    finally:
+        os.close(tty)
+
+
+@contextmanager
+def _forwarding_signals(child: subprocess.Popen, own_group: bool) -> Iterator[None]:
+    def forward(signum: int, _frame) -> None:
+        with suppress(ProcessLookupError):
+            if own_group:
+                os.killpg(child.pid, signum)
+            # Not the others: the terminal already sends them to its whole group, and a second SIGINT often means "quit now".
+            elif signum == signal.SIGTERM:
+                child.send_signal(signum)
+
+    previous = {signum: signal.signal(signum, forward) for signum in FORWARDED_SIGNALS}
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def _group_ended(pgid: int, deadline: float) -> bool:
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            pass
+        time.sleep(0.05)
+    return False
 
 
 def _relay(stream: BinaryIO, fd: int, redactor: Redactor) -> None:
