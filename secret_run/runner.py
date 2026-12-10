@@ -11,13 +11,13 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import BinaryIO
 
 from secret_run import tempfiles
-from secret_run.redact import MIN_LENGTH, Redactor, variants
-from secret_run.scan import scan
-
-EXIT_FOUND = 86
 from secret_run.declaration import Declaration, Profile
 from secret_run.environment import build_env
+from secret_run.redact import MIN_LENGTH, Redactor, variants
+from secret_run.scan import scan
 from secret_run.source import CommandSource, FetchError
+
+EXIT_FOUND = 86
 
 
 def fetch_secrets(decl: Declaration, profile: Profile) -> dict[str, bytes]:
