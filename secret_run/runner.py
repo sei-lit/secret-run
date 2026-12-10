@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
+from pathlib import Path
 from typing import BinaryIO
 
 from secret_run import index, tempfiles
@@ -55,6 +56,29 @@ def run(
     for name, value in values.items():
         if len(value) < MIN_LENGTH:
             sys.stderr.write(f"secret-run: {name} is shorter than {MIN_LENGTH} bytes, so it is not redacted or looked for\n")
+    started = scan_start()
+    exit_code, _ = execute(decl, command, parent_env, files, values, needles, base)
+    found = scan(profile.scan, started, needles, skip=base) if needles else []
+    for secret, path in found:
+        sys.stderr.write(f"secret-run: {secret} was written to {path}\n")
+    return EXIT_FOUND if found else exit_code
+
+
+def scan_start() -> float:
+    """Now, one second early, for file systems that keep modification times in whole seconds."""
+    return time.time() - 1
+
+
+def execute(
+    decl: Declaration,
+    command: Sequence[str],
+    parent_env: Mapping[str, str],
+    files: Collection[str],
+    values: Mapping[str, bytes],
+    needles: Mapping[str, list[bytes]],
+    base: Path,
+) -> tuple[int, dict[str, set[str]]]:
+    """Start the command with each value in its environment or in a file, and return what start_and_wait returns."""
     run_dir = None
     try:
         env_values, paths = {}, {}
@@ -68,16 +92,10 @@ def run(
             else:
                 env_values[name] = os.fsdecode(value)
         argv = [command[0], *(_fill_paths(arg, paths) for arg in command[1:])]
-        # One second early, for file systems that keep modification times in whole seconds.
-        started = time.time() - 1
-        exit_code = start_and_wait(argv, build_env(parent_env, decl.passthrough, env_values), needles)
+        return start_and_wait(argv, build_env(parent_env, decl.passthrough, env_values), needles)
     finally:
         if run_dir:
             run_dir.remove()
-    found = scan(profile.scan, started, needles, skip=base) if needles else []
-    for secret, path in found:
-        sys.stderr.write(f"secret-run: {secret} was written to {path}\n")
-    return EXIT_FOUND if found else exit_code
 
 
 def _fill_paths(arg: str, paths: Mapping[str, str]) -> str:
@@ -86,8 +104,10 @@ def _fill_paths(arg: str, paths: Mapping[str, str]) -> str:
     return arg
 
 
-def start_and_wait(argv: Sequence[str], env: Mapping[str, str], needles: Mapping[str, list[bytes]]) -> int:
-    """With no secrets there is nothing to redact, and the command keeps the terminal as its output."""
+def start_and_wait(
+    argv: Sequence[str], env: Mapping[str, str], needles: Mapping[str, list[bytes]]
+) -> tuple[int, dict[str, set[str]]]:
+    """The exit status, and the secrets redacted from stdout and stderr; with no secrets the command keeps the terminal."""
     pipe = subprocess.PIPE if needles else None
     # Not in a terminal's foreground: a command outside that group is stopped when it reads the terminal.
     own_group = not _in_the_foreground_of_a_terminal()
@@ -95,14 +115,14 @@ def start_and_wait(argv: Sequence[str], env: Mapping[str, str], needles: Mapping
         child = subprocess.Popen(argv, env=env, stdout=pipe, stderr=pipe, process_group=0 if own_group else None)
     except FileNotFoundError:
         sys.stderr.write(f"secret-run: {argv[0]}: command not found\n")
-        return 127
+        return 127, {}
     except OSError as e:
         sys.stderr.write(f"secret-run: {argv[0]}: {e.strerror}\n")
-        return 126
+        return 126, {}
+    streams = {"stdout": (child.stdout, 1), "stderr": (child.stderr, 2)}
+    redactors = {name: Redactor(needles) for name, (stream, _) in streams.items() if stream is not None}
     relays = [
-        threading.Thread(target=_relay, args=(stream, fd, Redactor(needles)), daemon=True)
-        for stream, fd in ((child.stdout, 1), (child.stderr, 2))
-        if stream is not None
+        threading.Thread(target=_relay, args=(*streams[name], redactor), daemon=True) for name, redactor in redactors.items()
     ]
     for relay in relays:
         relay.start()
@@ -116,7 +136,7 @@ def start_and_wait(argv: Sequence[str], env: Mapping[str, str], needles: Mapping
             )
     for relay in relays:
         relay.join(max(deadline - time.monotonic(), 0))
-    return exit_status(returncode)
+    return exit_status(returncode), {name: redactor.found for name, redactor in redactors.items()}
 
 
 def _in_the_foreground_of_a_terminal() -> bool:
