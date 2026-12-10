@@ -62,6 +62,13 @@ class CommandsByFileTest(unittest.TestCase):
         r = self.h.run("release", "--", "tool", parent_env={"PATH": f"{self.h.out}:{SYSTEM_PATH}"})
         self.assertEqual((r.exit_code, r.stdout), (0, b"declared got the secret\n"), r.stderr)
 
+    def test_another_name_of_the_same_file_is_refused(self):
+        # A multi-call binary is one file under many names; the name decides what it does.
+        os.symlink(self.tool, self.h.work / "scripts" / "other")
+        r = self.h.run("release", "--", "scripts/other")
+        self.assertEqual(r.exit_code, 2)
+        self.assertEqual(r.stdout, b"")
+
     def test_a_bare_name_is_still_compared_as_written(self):
         self.assertEqual(self.h.run("release", "--", "true").exit_code, 0)
         self.assertEqual(self.h.run("release", "--", "/usr/bin/true").exit_code, 2)

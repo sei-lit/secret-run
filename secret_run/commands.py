@@ -23,7 +23,7 @@ def allowed_program(decl: Declaration, profile: Profile, given: str, parent_env:
     target = _file(given, parent_env, cwd)
     for entry in profile.commands:
         declared = os.path.abspath(decl.path.parent / Path(entry).expanduser())
-        if "/" in entry and target is not None and _same_file(target, Path(declared)):
+        if "/" in entry and target is not None and _same_program(target, Path(declared)):
             # The declared path, not the resolved file: a virtual environment's python is a link that must stay one.
             return declared
     allowed = ", ".join(profile.commands)
@@ -39,8 +39,12 @@ def _file(given: str, parent_env: Mapping[str, str], cwd: Path) -> Path | None:
     return Path(found) if found else None
 
 
-def _same_file(a: Path, b: Path) -> bool:
-    try:
-        return os.path.samefile(a, b)
-    except OSError:
-        return False
+def _same_program(given: Path, declared: Path) -> bool:
+    """The same path, or links to the same file under the same name.
+
+    Not just the same file: a multi-call binary (BusyBox, uutils coreutils) is one file under many names, and what it
+    does depends on the name, so /usr/bin/env must not match a declared /usr/bin/yes.
+    """
+    if os.path.abspath(given) == os.path.abspath(declared):
+        return True
+    return given.name == declared.name and os.path.realpath(given) == os.path.realpath(declared)
