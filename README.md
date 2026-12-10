@@ -111,8 +111,10 @@ contains a whole form of a recorded secret, it prints the same result with each 
 original. Otherwise it prints nothing.
 
 Add this to a Claude Code settings file, such as `~/.claude/settings.json`. With no `matcher`
-the hook runs after every tool, so that `Read`, `Grep` and MCP tools are covered as well as
-`Bash`. `secret-run` must be on the `PATH` that Claude Code starts hooks with.
+the hook runs after every tool, not only `Bash`, and returns each result in the shape it got.
+It has been tried with Claude Code 2.1.340 on `Bash` and `Read` results; the documentation
+does not give the shapes of the other tools' results. `secret-run` must be on the `PATH` that
+Claude Code starts hooks with.
 
 ```json
 {
