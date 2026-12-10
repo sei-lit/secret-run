@@ -1,8 +1,8 @@
 # secret-run
 Pass secrets only to the commands that declare them, and redact them from output and written files
 
-It has not yet been used with a real secret manager's command line or a real build tool. The
-tests run with dummy values and fake commands only.
+It has been tried once in the field, by a software factory that releases iOS apps (see
+[Field notes](#field-notes)). The tests run with dummy values and fake commands only.
 
 ## Usage
 
@@ -185,6 +185,37 @@ What the hook does not cover, according to Claude Code's hooks documentation:
   forms are.
 - When a `Bash` result is too long, Claude gets the path of a file that holds it and a preview.
   When Claude reads that file with `Read`, the hook replaces the values in it.
+
+## Field notes
+
+From the first field trial, on macOS, where agents start release tools without a person at
+the Mac.
+
+- **macOS Keychain** (`/usr/bin/security find-generic-password -s {ref} -w`): an item whose
+  access list trusts `/usr/bin/security` is read with no prompt, in about 0.02 s. That is what
+  makes unattended runs work, and it also means any process of the same user can read the item
+  the same way; `secret-run` limits which commands get the value and where it may appear, not
+  who can read the store.
+- **1Password** (`op read` with the desktop app integration): the first read took 7 s (the app
+  asks for approval when it is not yet authorized), the next ones 2 to 4 s each with no wait.
+  The authorization ends after a while without use, so a run at night may wait for a person.
+  A service account token avoids that, but the token is then in the environment of whatever
+  starts `secret-run`, since sources run with its environment.
+- **xcodebuild** with `-authenticationKeyPath {KEY}` and `--file KEY`: it accepts the file name
+  `secret-run` gives, and a canary run found the key written nowhere under `~/Library`, the
+  temporary folder or the declaration's folder. It writes distribution logs to
+  `$TMPDIR/<scheme>_<date>.xcdistributionlogs`.
+- **Scan cost**: the files are read only when they changed, but every folder in `scan` is
+  walked. Walking Xcode's DerivedData (15 GB, 300,000 files) took 11 to 17 s on every run,
+  even when nothing in it changed; reading a 1 GiB file that did change took under 1 s. Scan
+  the folders the command writes to (a per-run `-derivedDataPath`), not shared caches.
+- **Parallel runs**: runs share nothing but the temporary folder's lock files and the index,
+  and eight at once worked. A secret written to a `scan` folder that several runs share is
+  reported by every run that scans it, not only by the one that wrote it.
+- **Values a command derives** from a secret, such as a JWT signed with a key, are not forms of
+  the secret and are not redacted.
+- **Exit code 2** for "did not start" is also a common exit code of commands themselves; the
+  message on standard error, which starts with `secret-run:`, tells them apart.
 
 ## Exit codes
 
