@@ -119,10 +119,10 @@ secret-run canary deploy --look-in ~ -- example-deploy --dry-run
   It says nothing about places that are not in `looked_in`.
 - It does not run the source commands or write the hook's index. Its exit code is the
   command's: a value found in a file is what a canary run is for, so it never exits with 86.
-- A fake value is a random token, or for a secret passed as a file, a private key in PEM form
-  that is not a valid key. A command that checks the value, for example by parsing the key or
-  signing in to a server with the token, may fail before it writes anything; the record then
-  shows only what it wrote before that.
+- A fake value is a random token, or for a secret passed as a file, a P-256 private key in PEM
+  (PKCS #8) form, made for this run, which key parsers accept but no server knows. A command
+  that checks more than that, for example by signing in to a server with the token or the key,
+  may fail before it writes anything; the record then shows only what it wrote before that.
 
 ## Claude Code hook
 

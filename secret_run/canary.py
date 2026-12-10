@@ -17,15 +17,35 @@ from secret_run.runner import execute, scan_start
 from secret_run.scan import scan
 
 RECORD = "secrets.canary.json"
+# The order of the P-256 group: a private key is a number from 1 to P256_ORDER - 1.
+P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 
 
 def fake_value(name: str, as_file: bool) -> bytes:
-    """A private key in PEM form for a secret passed as a file, otherwise a token; neither is valid for anything."""
+    """A P-256 private key in PEM form for a secret passed as a file, otherwise a token; both made for this run only."""
     if not as_file:
         return f"canary-{name.lower()}-{secrets.token_hex(8)}".encode()
-    body = base64.b64encode(secrets.token_bytes(144)).decode()
+    body = base64.b64encode(_p256_pkcs8(secrets.randbelow(P256_ORDER - 1) + 1)).decode()
     lines = [body[i : i + 64] for i in range(0, len(body), 64)]
     return "\n".join(["-----BEGIN PRIVATE KEY-----", *lines, "-----END PRIVATE KEY-----"]).encode()
+
+
+def _p256_pkcs8(scalar: int) -> bytes:
+    """PKCS #8 for a P-256 key, the form of an App Store Connect .p8 file, without the optional public key.
+
+    Key parsers compute the public key from the private one, so a command that parses the key gets past that point
+    and writes what it writes with a real key; nothing can sign in with it.
+    """
+
+    def der(tag: int, body: bytes) -> bytes:
+        size = len(body)
+        length = bytes([size]) if size < 0x80 else bytes([0x81, size])
+        return bytes([tag]) + length + body
+
+    ec_private_key = der(0x30, der(0x02, b"\x01") + der(0x04, scalar.to_bytes(32, "big")))
+    # id-ecPublicKey (1.2.840.10045.2.1) on prime256v1 (1.2.840.10045.3.1.7)
+    algorithm = der(0x30, der(0x06, bytes.fromhex("2a8648ce3d0201")) + der(0x06, bytes.fromhex("2a8648ce3d030107")))
+    return der(0x30, der(0x02, b"\x00") + algorithm + der(0x04, ec_private_key))
 
 
 def run(

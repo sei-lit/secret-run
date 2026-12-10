@@ -1,4 +1,7 @@
+import base64
 import json
+import shutil
+import subprocess
 import unittest
 
 from tests.harness import COMMANDS, Harness
@@ -53,6 +56,25 @@ class CanaryTest(unittest.TestCase):
         self.assertEqual(self.record()["sign"]["written_to"], {"DUMMY_PEM": [str(copied)]})
         self.assertTrue(copied.read_text().startswith("-----BEGIN PRIVATE KEY-----\n"))
         self.assertEqual(self.h.source_calls(), [])
+
+    @unittest.skipUnless(shutil.which("openssl"), "needs openssl to parse the key")
+    def test_the_fake_key_parses_as_a_p256_private_key(self):
+        # A command that parses its key (xcodebuild, an App Store Connect client) refused the earlier PEM-shaped fake
+        # before it wrote anything, so the canary run learned nothing about it.
+        copied = self.h.out / "copied.pem"
+        child = self.h.child("--copy-file", "{DUMMY_PEM}", str(copied))
+        r = self.h.run("canary", "sign", "--file", "DUMMY_PEM", "--", *child)
+        self.assertEqual(r.exit_code, 0, r.stderr)
+        parsed = subprocess.run(["openssl", "pkey", "-in", str(copied), "-noout", "-text"], capture_output=True)
+        self.assertEqual(parsed.returncode, 0, parsed.stderr)
+        self.assertIn(b"prime256v1", parsed.stdout)
+        body = b"".join(copied.read_bytes().splitlines()[1:-1])
+        self.assertNotEqual(base64.b64decode(body), base64.b64decode(b"".join(self.second_key().splitlines()[1:-1])))
+
+    def second_key(self) -> bytes:
+        copied = self.h.out / "second.pem"
+        self.h.run("canary", "sign", "--file", "DUMMY_PEM", "--", *self.h.child("--copy-file", "{DUMMY_PEM}", str(copied)))
+        return copied.read_bytes()
 
     def test_each_profile_keeps_its_own_entry(self):
         self.h.run("canary", "upload", "--", "true")
