@@ -39,11 +39,18 @@ prints the secret's name and the file (never the value) and exits with 86, whate
 command's own exit code was. Files outside `scan`, symbolic links and the files of other
 `secret-run` runs are not looked at.
 
-A profile with secrets must list its `commands`. The command given to `secret-run` must be
-one of them, compared exactly as written (`example-deploy` does not match
-`/usr/local/bin/example-deploy`); otherwise nothing is read and the exit code is 2. This keeps
-a shell, which could print a value in a form that is not redacted, from getting the secrets.
-It does not stop a listed command from running other programs.
+A profile with secrets must list its `commands`; otherwise nothing is read and the exit code is
+2. This keeps a shell, which could print a value in a form that is not redacted, from getting
+the secrets. It does not stop a listed command from running other programs.
+
+- An entry written as a path (with a `/`) names a file, relative to the folder of the
+  declaration. The command given to `secret-run` matches when it leads to that file from where
+  the run starts: `scripts/deploy`, `./scripts/deploy`, `../scripts/deploy` from a subfolder,
+  an absolute path, or a name that the caller's `PATH` finds there. The run then executes the
+  declared file itself. A `scripts/deploy` in another folder does not match.
+- An entry without a `/` is compared exactly as written (`example-deploy` does not match
+  `/usr/local/bin/example-deploy`) and is found on the caller's `PATH`, which the caller
+  controls. Write a path to pin the program.
 
 `secret-run` waits for the command and, unless a terminal has `secret-run` in the
 foreground, for every process the command left running in its process group, for up to 5

@@ -35,6 +35,7 @@ def run(
     parent_env: Mapping[str, str],
     files: Collection[str],
     look_in: Iterable[Path],
+    program: str | None = None,
 ) -> int:
     if not profile.secrets:
         raise DeclarationError(f"profile {profile.name!r} has no secrets to follow")
@@ -44,7 +45,7 @@ def run(
     needles = {name: variants(value) for name, value in values.items()}
     folders = _outermost([*profile.scan, decl.path.parent, Path(tempfile.gettempdir()), *look_in])
     started = scan_start()
-    exit_code, streams = execute(decl, command, parent_env, files, values, needles, base)
+    exit_code, streams = execute(decl, command, parent_env, files, values, needles, base, program)
     written = {name: sorted(stream for stream, found in streams.items() if name in found) for name in values}
     found = scan(folders, started, needles, skip=base)
     for name, place in sorted({(name, _short(place, decl.path.parent)) for name, place in found}):

@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from secret_run import canary, declaration, hook, runner
+from secret_run import canary, commands, declaration, hook, runner
 from secret_run.declaration import DeclarationError
 from secret_run.source import FetchError
 from secret_run.tempfiles import SecretFileError
@@ -42,17 +42,15 @@ def main(argv: list[str] | None = None) -> int:
         profile = decl.profiles.get(profile_name)
         if profile is None:
             raise DeclarationError(f"{decl.path}: there is no profile {profile_name!r}")
-        if profile.commands and command[0] not in profile.commands:
-            allowed = ", ".join(profile.commands)
-            raise DeclarationError(f"{decl.path}: profile {profile_name!r} runs only {allowed}, not {command[0]!r}")
+        program = commands.allowed_program(decl, profile, command[0], os.environ, Path.cwd()) if profile.commands else None
         for name in files:
             if name not in profile.secrets:
                 raise UsageError(f"--file {name}: profile {profile_name!r} does not have the secret {name!r}")
             if not any("{" + name + "}" in arg for arg in command[1:]):
                 raise UsageError(f"--file {name}: no argument of the command contains {{{name}}}")
         if is_canary:
-            return canary.run(decl, profile, command, os.environ, files, look_in)
-        return runner.run(decl, profile, command, os.environ, files)
+            return canary.run(decl, profile, command, os.environ, files, look_in, program)
+        return runner.run(decl, profile, command, os.environ, files, program)
     except UsageError as e:
         sys.stderr.write(f"secret-run: {e}\n{USAGE}")
         return EXIT_NOT_STARTED
