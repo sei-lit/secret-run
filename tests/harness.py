@@ -29,8 +29,7 @@ _ENV_LINE = re.compile(rb"^([A-Za-z_][A-Za-z0-9_]*)=", re.MULTILINE)
 
 
 def dummy_values() -> dict[str, str]:
-    """Fresh values in the shapes that leaked in the trials: a PEM key, a key whose newlines are
-    the two characters backslash and n, a short token, and a password full of shell symbols."""
+    """New dummy values each run, in the shapes that leaked in the trials."""
     rng = random.SystemRandom()
     alphabet = string.ascii_letters + string.digits + "+/"
 

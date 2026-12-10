@@ -18,8 +18,7 @@ class CommandSource:
     def fetch(self, ref: str) -> bytes:
         argv = [part.replace("{ref}", ref) for part in self.command]
         try:
-            # The command keeps secret-run's own environment: with only the passthrough
-            # names, the tool would lose the variables it signs in with.
+            # Not the closed environment: with only the passthrough names, the tool would lose the variables it signs in with.
             done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
         except OSError as e:
             raise FetchError(f"source {self.name!r} could not run {argv[0]!r}: {e.strerror}") from None
