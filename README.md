@@ -34,6 +34,19 @@ prints the secret's name and the file (never the value) and exits with 86, whate
 command's own exit code was. Files outside `scan`, symbolic links and the files of other
 `secret-run` runs are not looked at.
 
+A profile with secrets must list its `commands`. The command given to `secret-run` must be
+one of them, compared exactly as written (`example-deploy` does not match
+`/usr/local/bin/example-deploy`); otherwise nothing is read and the exit code is 2. This keeps
+a shell, which could print a value in a form that is not redacted, from getting the secrets.
+It does not stop a listed command from running other programs.
+
+`secret-run` waits for the command and, unless a terminal has `secret-run` in the
+foreground, for every process the command left running in its process group, for up to 5
+seconds, before it looks at the files. While the command runs, SIGINT, SIGTERM, SIGHUP and
+SIGQUIT do not stop `secret-run`. It passes them on to the command's process group; in a
+terminal's foreground, where the terminal already sends its own signals to the command, it
+passes on only SIGTERM. Then it removes its files and looks at the files as usual.
+
 `secret-run check` reads the declaration and reports mistakes without reading any secret.
 
 The declaration is the file `secrets.toml` in the current directory or the nearest parent
@@ -61,10 +74,12 @@ as_file = true                                       # the environment gets a pa
 
 [profiles.deploy]
 secrets = ["API_TOKEN"]
+commands = ["example-deploy"]                        # the only commands that may get these secrets
 scan = ["./build", "~/.cache/example-tool"]          # relative to this file; ~ is your home
 
 [profiles.sign]
 secrets = ["SIGNING_KEY"]
+commands = ["example-signer"]
 ```
 
 - Secrets are read each time `secret-run` starts, by running the source's `command` with

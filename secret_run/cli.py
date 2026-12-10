@@ -37,6 +37,9 @@ def main(argv: list[str] | None = None) -> int:
         profile = decl.profiles.get(profile_name)
         if profile is None:
             raise DeclarationError(f"{decl.path}: there is no profile {profile_name!r}")
+        if profile.commands and command[0] not in profile.commands:
+            allowed = ", ".join(profile.commands)
+            raise DeclarationError(f"{decl.path}: profile {profile_name!r} runs only {allowed}, not {command[0]!r}")
         for name in files:
             if name not in profile.secrets:
                 raise UsageError(f"--file {name}: profile {profile_name!r} does not have the secret {name!r}")

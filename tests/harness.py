@@ -26,6 +26,8 @@ SYSTEM_PATH = "/usr/bin:/bin"
 PASSTHROUGH = ("PATH", "HOME", "TMPDIR", "LANG")
 # The C utility, not a Python script: Python adds names of its own to the environment it reports.
 ENV = shutil.which("env", path=SYSTEM_PATH)
+# Every command the tests run under a profile with secrets.
+COMMANDS = json.dumps([sys.executable, ENV, "/bin/sh", "/usr/bin/printf", "/usr/bin/yes", "true"])
 _ENV_LINE = re.compile(rb"^([A-Za-z_][A-Za-z0-9_]*)=", re.MULTILINE)
 
 
@@ -118,6 +120,7 @@ class Harness:
     def start(self, *args: str, parent_env: dict[str, str] | None = None, cwd: Path | None = None) -> subprocess.Popen:
         env = {"PATH": SYSTEM_PATH, "HOME": str(self.home), "TMPDIR": str(self.tmp), "PYTHONPATH": str(REPO)}
         env.update(parent_env or {})
+        # A new session has no terminal, as under CI or a tool that runs commands for an agent.
         return subprocess.Popen(
             [sys.executable, "-m", "secret_run", *args],
             cwd=cwd or self.work,
@@ -125,6 +128,7 @@ class Harness:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            start_new_session=True,
         )
 
     def run(self, *args: str, parent_env: dict[str, str] | None = None, cwd: Path | None = None) -> Result:
