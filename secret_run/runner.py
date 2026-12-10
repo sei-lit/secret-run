@@ -18,7 +18,7 @@ from secret_run.declaration import Declaration, Profile
 from secret_run.environment import build_env
 from secret_run.redact import MIN_LENGTH, Redactor, variants
 from secret_run.scan import scan
-from secret_run.source import CommandSource, FetchError
+from secret_run.source import FetchError
 
 EXIT_FOUND = 86
 # How long to wait, after the command has ended, for what it started in the background.
@@ -31,7 +31,7 @@ def fetch_secrets(decl: Declaration, profile: Profile) -> dict[str, bytes]:
     for name in profile.secrets:
         secret = decl.secrets[name]
         try:
-            values[name] = CommandSource(secret.source, decl.sources[secret.source]).fetch(secret.ref)
+            values[name] = decl.sources[secret.source].fetch(secret.ref)
         except FetchError as e:
             raise FetchError(f"secret {name}: {e}") from None
     return values

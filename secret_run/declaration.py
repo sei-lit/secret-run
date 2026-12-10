@@ -7,6 +7,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from secret_run.source import DECODINGS, CommandSource
+
 FILE_NAME = "secrets.toml"
 VERSION = 1
 RESERVED_PROFILES = frozenset({"check", "canary", "hook"})
@@ -38,7 +40,7 @@ class Profile:
 class Declaration:
     path: Path
     passthrough: tuple[str, ...]
-    sources: dict[str, tuple[str, ...]]
+    sources: dict[str, CommandSource]
     secrets: dict[str, Secret]
     profiles: dict[str, Profile]
 
@@ -71,11 +73,14 @@ def _parse(path: Path, data: dict) -> Declaration:
 
     sources = {}
     for name, table in _tables(data, "sources"):
-        _keys(table, f"sources.{name}", {"command"}, {"command"})
+        _keys(table, f"sources.{name}", {"command", "decode"}, {"command"})
         command = _strings(table["command"], f"sources.{name}.command")
         if not any("{ref}" in part for part in command[1:]):
             raise DeclarationError(f"sources.{name}.command must pass {{ref}} in one of its arguments")
-        sources[name] = command
+        decode = table.get("decode")
+        if decode is not None and decode not in DECODINGS:
+            raise DeclarationError(f"sources.{name}.decode must be one of {', '.join(sorted(DECODINGS))}, not {decode!r}")
+        sources[name] = CommandSource(name, command, decode)
     default_source = data.get("default_source")
     if default_source is not None and default_source not in sources:
         raise DeclarationError(f"default_source {default_source!r} is not in [sources]")

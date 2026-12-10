@@ -66,6 +66,7 @@ default_source = "vault"
 
 [sources.vault]
 command = ["example-cli", "read", "{ref}"]          # prints the value of {ref}
+# decode = "base64"                                  # when it prints the value base64-encoded
 
 [secrets.API_TOKEN]
 ref = "example-vault/api/token"
@@ -89,6 +90,11 @@ commands = ["example-signer"]
 
 - Secrets are read each time `secret-run` starts, by running the source's `command` with
   `{ref}` replaced. One trailing newline is removed from what it prints.
+- With `decode = "base64"`, what the source prints is base64 (line breaks allowed), and the
+  decoded value is the secret: the command gets it, and it is what is redacted and looked for,
+  in all its forms. Use it for stores that keep a multi-line value, such as a key file, as one
+  encoded line; otherwise only the encoded line and its forms are known, and the key itself,
+  once a command decodes it, is not redacted.
 - The source command runs with `secret-run`'s own environment, so that it can sign in.
 - A secret with `as_file = true`, or named by `--file`, is written to a file that only you can
   read, under `$TMPDIR/secret-run-<uid>/`. The file is removed when the command ends. If
