@@ -7,14 +7,13 @@ import json
 import secrets
 import sys
 import tempfile
-import time
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 
 from secret_run import tempfiles
 from secret_run.declaration import Declaration, DeclarationError, Profile
 from secret_run.redact import variants
-from secret_run.runner import execute
+from secret_run.runner import execute, scan_start
 from secret_run.scan import scan
 
 RECORD = "secrets.canary.json"
@@ -44,7 +43,7 @@ def run(
     values = {name: fake_value(name, name in files or decl.secrets[name].as_file) for name in profile.secrets}
     needles = {name: variants(value) for name, value in values.items()}
     folders = _outermost([*profile.scan, decl.path.parent, Path(tempfile.gettempdir()), *look_in])
-    started = time.time() - 1
+    started = scan_start()
     exit_code, streams = execute(decl, command, parent_env, files, values, needles, base)
     written = {name: sorted(stream for stream, found in streams.items() if name in found) for name in values}
     found = scan(folders, started, needles, skip=base)

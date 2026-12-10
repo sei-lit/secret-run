@@ -56,13 +56,17 @@ def run(
     for name, value in values.items():
         if len(value) < MIN_LENGTH:
             sys.stderr.write(f"secret-run: {name} is shorter than {MIN_LENGTH} bytes, so it is not redacted or looked for\n")
-    # One second early, for file systems that keep modification times in whole seconds.
-    started = time.time() - 1
+    started = scan_start()
     exit_code, _ = execute(decl, command, parent_env, files, values, needles, base)
     found = scan(profile.scan, started, needles, skip=base) if needles else []
     for secret, path in found:
         sys.stderr.write(f"secret-run: {secret} was written to {path}\n")
     return EXIT_FOUND if found else exit_code
+
+
+def scan_start() -> float:
+    """Now, one second early, for file systems that keep modification times in whole seconds."""
+    return time.time() - 1
 
 
 def execute(
