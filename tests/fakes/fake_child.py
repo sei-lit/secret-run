@@ -2,8 +2,11 @@
 
 --env-json PATH       write the environment it received to PATH
 --emit                write every DUMMY_* value it received, in the forms that leaked in the trials,
-                      to stdout, stderr, ./fake.log, ./fake.log.gz and $HOME/fake-outside.log, and
-                      start a copy of itself that does the same
+                      to stdout, stderr, ./fake.log, ./fake.log.gz, ./fake.zip and
+                      $HOME/fake-outside.log, and start a copy of itself that does the same
+--mkfifo PATH         create a named pipe at PATH
+--write-bytes PATH HEX
+                      write the bytes given in hexadecimal to PATH
 --copy-file SRC DEST  copy the file SRC to DEST
 --record-env NAME OUT write the value of $NAME to OUT
 --wait-for PATH       wait until PATH exists
@@ -25,6 +28,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import zipfile
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--env-json")
@@ -35,6 +39,8 @@ parser.add_argument("--record-env", nargs=2)
 parser.add_argument("--wait-for")
 parser.add_argument("--still-there", nargs=2)
 parser.add_argument("--kill-parent", action="store_true")
+parser.add_argument("--mkfifo")
+parser.add_argument("--write-bytes", nargs=2)
 parser.add_argument("--exit", type=int, default=0)
 args = parser.parse_args()
 role = "grandchild" if args.grandchild else "child"
@@ -109,10 +115,20 @@ if args.emit:
         emit(f.write)
     with gzip.open("fake.log.gz", "at") as f:
         emit(f.write)
+    lines = []
+    emit(lines.append)
+    with zipfile.ZipFile("fake.zip", "a") as z:
+        z.writestr(f"{role}.log", "".join(lines))
     with open(os.path.join(os.environ.get("HOME", "/nonexistent"), "fake-outside.log"), "a") as f:
         emit(f.write)
     if not args.grandchild:
         subprocess.run([sys.executable, os.path.abspath(__file__), "--emit", "--grandchild"], check=False)
+if args.mkfifo:
+    os.mkfifo(args.mkfifo)
+if args.write_bytes:
+    path, data = args.write_bytes
+    with open(path, "wb") as f:
+        f.write(bytes.fromhex(data))
 if args.kill_parent:
     os.kill(os.getppid(), signal.SIGKILL)
     time.sleep(0.5)
