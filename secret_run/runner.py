@@ -6,14 +6,18 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Collection, Mapping, Sequence
 from typing import BinaryIO
 
 from secret_run import tempfiles
-from secret_run.redact import MIN_LENGTH, Redactor, variants
 from secret_run.declaration import Declaration, Profile
 from secret_run.environment import build_env
+from secret_run.redact import MIN_LENGTH, Redactor, variants
+from secret_run.scan import scan
 from secret_run.source import CommandSource, FetchError
+
+EXIT_FOUND = 86
 
 
 def fetch_secrets(decl: Declaration, profile: Profile) -> dict[str, bytes]:
@@ -40,7 +44,7 @@ def run(
     needles = {name: variants(value) for name, value in values.items()}
     for name, value in values.items():
         if len(value) < MIN_LENGTH:
-            sys.stderr.write(f"secret-run: {name} is shorter than {MIN_LENGTH} bytes, so it is not redacted\n")
+            sys.stderr.write(f"secret-run: {name} is shorter than {MIN_LENGTH} bytes, so it is not redacted or looked for\n")
     run_dir = None
     try:
         env_values, paths = {}, {}
@@ -54,10 +58,16 @@ def run(
             else:
                 env_values[name] = os.fsdecode(value)
         argv = [command[0], *(_fill_paths(arg, paths) for arg in command[1:])]
-        return start_and_wait(argv, build_env(parent_env, decl.passthrough, env_values), needles)
+        # One second early, for file systems that keep modification times in whole seconds.
+        started = time.time() - 1
+        exit_code = start_and_wait(argv, build_env(parent_env, decl.passthrough, env_values), needles)
     finally:
         if run_dir:
             run_dir.remove()
+    found = scan(profile.scan, started, needles, skip=base) if needles else []
+    for secret, path in found:
+        sys.stderr.write(f"secret-run: {secret} was written to {path}\n")
+    return EXIT_FOUND if found else exit_code
 
 
 def _fill_paths(arg: str, paths: Mapping[str, str]) -> str:

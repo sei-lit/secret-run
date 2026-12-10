@@ -27,6 +27,13 @@ and each line of a multi-line value. A value cut in two between writes is still 
 shorter than 8 bytes are not redacted (a warning says so). With a profile that has no secrets,
 the output is not relayed at all.
 
+When the command has ended, `secret-run` looks through the folders listed in the profile's
+`scan` for regular files that changed while it ran, including the contents of gzip files and
+of each member of zip files, for the same forms of each secret. For every secret it finds it
+prints the secret's name and the file (never the value) and exits with 86, whatever the
+command's own exit code was. Files outside `scan`, symbolic links and the files of other
+`secret-run` runs are not looked at.
+
 `secret-run check` reads the declaration and reports mistakes without reading any secret.
 
 The declaration is the file `secrets.toml` in the current directory or the nearest parent
@@ -54,6 +61,7 @@ as_file = true                                       # the environment gets a pa
 
 [profiles.deploy]
 secrets = ["API_TOKEN"]
+scan = ["./build", "~/.cache/example-tool"]          # relative to this file; ~ is your home
 
 [profiles.sign]
 secrets = ["SIGNING_KEY"]
@@ -74,6 +82,7 @@ secrets = ["SIGNING_KEY"]
 | Code | Meaning |
 | --- | --- |
 | the command's code | the command ran; 128 + N when it was killed by signal N |
+| 86 | the command ran, and a secret was found in a file it wrote |
 | 2 | the command did not start: a mistake in the arguments or the declaration, or a secret could not be read |
 | 126, 127 | the command could not be executed, or was not found |
 
