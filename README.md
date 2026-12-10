@@ -128,12 +128,17 @@ secret-run canary deploy --look-in ~ -- example-deploy --dry-run
   the command, its exit code, the places it looked in, and where each secret was written.
   Paths under the declaration's folder start with `.`, and paths under your home with `~`.
   It says nothing about places that are not in `looked_in`.
-- It does not run the source commands or write the hook's index. Its exit code is the
-  command's: a value found in a file is what a canary run is for, so it never exits with 86.
-- A fake value is a random token, or for a secret passed as a file, a private key in PEM form
-  that is not a valid key. A command that checks the value, for example by parsing the key or
-  signing in to a server with the token, may fail before it writes anything; the record then
-  shows only what it wrote before that.
+- It reads each secret, only to learn its shape, and never passes the real value on. Each fake
+  value has the shape of the real one and none of its content. A JSON value keeps its structure
+  and keys, and each string and whole number in it is replaced. A PEM key keeps its armor lines
+  and the length of each line. Letters and digits are replaced with random ones of the same kind,
+  and other characters are kept. A value that is not text becomes random bytes of the same
+  length.
+- It does not write the hook's index. Its exit code is the command's: a value found in a file is
+  what a canary run is for, so it never exits with 86.
+- A command that checks the value, for example by checking the key's signature or signing in to a
+  server with the token, may fail before it writes anything; the record then shows only what it
+  wrote before that.
 
 ## Claude Code hook
 

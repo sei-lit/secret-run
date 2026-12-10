@@ -48,6 +48,22 @@ def dummy_values() -> dict[str, str]:
     }
 
 
+def dummy_credential() -> dict:
+    """A credential file of the kind that a tool reads as JSON: names and addresses, an id, and a private key."""
+    rng = random.SystemRandom()
+    body = ["".join(rng.choice(string.ascii_letters + string.digits + "+/") for _ in range(64)) for _ in range(6)]
+    return {
+        "kind": "robot_account",
+        "workspace": "dummy-workspace",
+        "key_id": "".join(rng.choice(string.ascii_lowercase) + rng.choice(string.digits) for _ in range(20)),
+        "private_key": "\n".join(["-----BEGIN PRIVATE KEY-----", *body, "-----END PRIVATE KEY-----"]) + "\n",
+        "account": "uploader@dummy-workspace.example.com",
+        "token_uri": "https://auth.example.com/o/token2/auth",
+        "created": 202612101530,
+        "retries": 3,
+    }
+
+
 def leak_forms(value: str) -> dict[str, str]:
     """Every way the trials saw a value written, so a test can count what is left of it."""
     raw = value.encode()
@@ -129,6 +145,9 @@ class Harness:
 
     def child(self, *args: str) -> list[str]:
         return [sys.executable, str(FAKES / "fake_child.py"), *args]
+
+    def tool(self, *args: str) -> list[str]:
+        return [sys.executable, str(FAKES / "fake_tool.py"), *args]
 
     def start(
         self, *args: str, parent_env: dict[str, str] | None = None, cwd: Path | None = None, stdin: int = subprocess.DEVNULL
