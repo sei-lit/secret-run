@@ -23,6 +23,7 @@ class Secret:
     name: str
     ref: str
     source: str
+    as_file: bool
 
 
 @dataclass(frozen=True)
@@ -83,13 +84,16 @@ def _parse(path: Path, data: dict) -> Declaration:
         _env_name(name, where)
         if name in passthrough:
             raise DeclarationError(f"{where} is also in passthrough, so the parent's copy could reach any command")
-        _keys(table, where, {"ref", "source"}, {"ref"})
+        _keys(table, where, {"ref", "source", "as_file"}, {"ref"})
         source = table.get("source", default_source)
         if source is None:
             raise DeclarationError(f"{where} has no source and there is no default_source")
         if source not in sources:
             raise DeclarationError(f"{where}.source {source!r} is not in [sources]")
-        secrets[name] = Secret(name, _string(table["ref"], f"{where}.ref"), source)
+        as_file = table.get("as_file", False)
+        if not isinstance(as_file, bool):
+            raise DeclarationError(f"{where}.as_file must be true or false")
+        secrets[name] = Secret(name, _string(table["ref"], f"{where}.ref"), source, as_file)
 
     profiles = {}
     for name, table in _tables(data, "profiles"):

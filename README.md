@@ -4,13 +4,21 @@ Pass secrets only to the commands that declare them, and redact them from output
 ## Usage
 
 ```sh
-secret-run <profile> -- <command> [args...]
+secret-run <profile> [--file NAME]... -- <command> [args...]
 secret-run check
 ```
 
 `secret-run <profile> -- <command>` reads the secrets of the profile and starts the command
 in an environment built from nothing: only the names listed in `passthrough`, plus the
 profile's secrets. Nothing else from the parent environment reaches the command.
+
+`--file NAME` writes the secret `NAME` to a file and replaces `{NAME}` in the command's
+arguments with the path of that file. The secret must be one of the profile's secrets, and it
+is then left out of the environment:
+
+```sh
+secret-run sign --file SIGNING_KEY -- example-signer --key-file "{SIGNING_KEY}" build/app
+```
 
 `secret-run check` reads the declaration and reports mistakes without reading any secret.
 
@@ -31,15 +39,25 @@ command = ["example-cli", "read", "{ref}"]          # prints the value of {ref}
 ref = "example-vault/api/token"
 # source = "vault"                                   # defaults to default_source
 
+[secrets.SIGNING_KEY]
+ref = "example-vault/signing/private-key"
+as_file = true                                       # the environment gets a path, not the value
+
 [profiles.none]                                      # no secrets: just the closed environment
 
 [profiles.deploy]
 secrets = ["API_TOKEN"]
+
+[profiles.sign]
+secrets = ["SIGNING_KEY"]
 ```
 
 - Secrets are read each time `secret-run` starts, by running the source's `command` with
   `{ref}` replaced. One trailing newline is removed from what it prints.
 - The source command runs with `secret-run`'s own environment, so that it can sign in.
+- A secret with `as_file = true`, or named by `--file`, is written to a file that only you can
+  read, under `$TMPDIR/secret-run-<uid>/`. The file is removed when the command ends. If
+  `secret-run` itself is killed before it can remove the file, the next run removes it.
 - Unknown keys are mistakes, so that a misspelled key does not silently do nothing.
 - A secret cannot also be in `passthrough`.
 - `check` and `canary` cannot be profile names.

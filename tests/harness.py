@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 import urllib.parse
 from dataclasses import dataclass
@@ -98,14 +99,15 @@ class Harness:
     def ref(name: str) -> str:
         return f"example-vault/{name}/credential"
 
-    def declare(self, profiles: str, secrets_extra: str = "") -> None:
+    def declare(self, profiles: str, as_file: tuple[str, ...] = ()) -> None:
         """Write work/secrets.toml with every dummy value declared and the given profiles."""
         source = [sys.executable, str(FAKES / "fake_source.py"), str(self.values_file), str(self.source_log), "{ref}"]
         lines = ["version = 1", f"passthrough = {toml_list(PASSTHROUGH)}", 'default_source = "vault"', ""]
         lines += ["[sources.vault]", f"command = {toml_list(source)}", ""]
         for name in self.values:
-            lines += [f"[secrets.{name}]", f'ref = "{self.ref(name)}"', ""]
-        self.write_declaration("\n".join(lines) + textwrap.dedent(secrets_extra) + textwrap.dedent(profiles))
+            lines += [f"[secrets.{name}]", f'ref = "{self.ref(name)}"']
+            lines += ["as_file = true", ""] if name in as_file else [""]
+        self.write_declaration("\n".join(lines) + textwrap.dedent(profiles))
 
     def write_declaration(self, text: str) -> None:
         (self.work / "secrets.toml").write_text(text)
@@ -113,18 +115,29 @@ class Harness:
     def child(self, *args: str) -> list[str]:
         return [sys.executable, str(FAKES / "fake_child.py"), *args]
 
-    def run(self, *args: str, parent_env: dict[str, str] | None = None, cwd: Path | None = None) -> Result:
+    def start(self, *args: str, parent_env: dict[str, str] | None = None, cwd: Path | None = None) -> subprocess.Popen:
         env = {"PATH": SYSTEM_PATH, "HOME": str(self.home), "TMPDIR": str(self.tmp), "PYTHONPATH": str(REPO)}
         env.update(parent_env or {})
-        done = subprocess.run(
+        return subprocess.Popen(
             [sys.executable, "-m", "secret_run", *args],
             cwd=cwd or self.work,
             env=env,
             stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=60,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
-        return Result(done.returncode, done.stdout, done.stderr)
+
+    def run(self, *args: str, parent_env: dict[str, str] | None = None, cwd: Path | None = None) -> Result:
+        with self.start(*args, parent_env=parent_env, cwd=cwd) as proc:
+            stdout, stderr = proc.communicate(timeout=60)
+        return Result(proc.returncode, stdout, stderr)
+
+    def wait_for_file(self, path: Path, timeout: float = 20) -> None:
+        deadline = time.monotonic() + timeout
+        while not path.exists():
+            if time.monotonic() > deadline:
+                raise AssertionError(f"{path} did not appear")
+            time.sleep(0.05)
 
     def leaks(self, data: bytes) -> list[tuple[str, str]]:
         """(secret, form) for each form of each dummy value that is still in data."""
