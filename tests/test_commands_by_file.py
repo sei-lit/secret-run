@@ -1,5 +1,6 @@
 import os
 import pwd
+import shutil
 import unittest
 
 from tests.harness import SYSTEM_PATH, Harness
@@ -94,7 +95,7 @@ class CommandsByFileTest(unittest.TestCase):
     def test_check_says_that_a_name_runs_what_the_path_finds_first(self):
         r = self.h.run("check")
         self.assertEqual(r.exit_code, 0, r.stderr)
-        self.assertIn("command 'true' runs what the PATH it gets finds first, here /usr/bin/true", r.stderr.decode())
+        self.assertIn(f"command 'true' runs what the PATH it gets finds first, here {shutil.which('true', path=SYSTEM_PATH)}", r.stderr.decode())
         self.assertNotIn("'scripts/tool'", r.stderr.decode())
 
 
