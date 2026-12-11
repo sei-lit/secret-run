@@ -59,14 +59,16 @@ class DeclarationTest(unittest.TestCase):
         self.assertEqual(r.exit_code, 0, r.stderr)
         self.assertIn(b"ok", r.stdout)
         warnings = r.stderr.decode().splitlines()
-        self.assertEqual(len(warnings), 2, r.stderr)
+        self.assertEqual(len(warnings), 3, r.stderr)
         self.assertIn(f"scan folder {self.h.work}/biuld does not exist", warnings[0])
         self.assertIn("command 'example-deploy' is not found", warnings[1])
+        self.assertIn("command 'sh' runs what the PATH it gets finds first, here /bin/sh", warnings[2])
 
     def test_check_looks_for_commands_on_the_path_that_they_get(self):
         self.h.write_declaration(VALID.replace('passthrough = ["PATH"]', "passthrough = []").replace('"example-deploy"', '"sh"'))
         r = self.h.run("check", parent_env={"PATH": "/nonexistent"})
-        self.assertEqual((r.exit_code, r.stderr), (0, b""))
+        self.assertEqual(r.exit_code, 0, r.stderr)
+        self.assertIn(b"command 'sh' runs what the PATH it gets finds first, here /bin/sh", r.stderr)
 
     def test_the_declaration_is_found_in_a_parent_directory(self):
         self.h.write_declaration(VALID)

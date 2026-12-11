@@ -8,7 +8,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from secret_run import canary, declaration, hook, runner
+from secret_run import canary, commands, declaration, hook, runner
 from secret_run.declaration import DeclarationError
 from secret_run.environment import build_env
 from secret_run.source import FetchError
@@ -47,17 +47,15 @@ def main(argv: list[str] | None = None) -> int:
         profile = decl.profiles.get(profile_name)
         if profile is None:
             raise DeclarationError(f"{decl.path}: there is no profile {profile_name!r}")
-        if profile.commands and command[0] not in profile.commands:
-            allowed = ", ".join(profile.commands)
-            raise DeclarationError(f"{decl.path}: profile {profile_name!r} runs only {allowed}, not {command[0]!r}")
+        program = commands.allowed_program(decl, profile, command[0], os.environ, Path.cwd()) if profile.commands else None
         for name in files:
             if name not in profile.secrets:
                 raise UsageError(f"--file {name}: profile {profile_name!r} does not have the secret {name!r}")
             if not any("{" + name + "}" in arg for arg in command[1:]):
                 raise UsageError(f"--file {name}: no argument of the command contains {{{name}}}")
         if is_canary:
-            return canary.run(decl, profile, command, os.environ, files, look_in)
-        return runner.run(decl, profile, command, os.environ, files)
+            return canary.run(decl, profile, command, os.environ, files, look_in, program)
+        return runner.run(decl, profile, command, os.environ, files, program)
     except UsageError as e:
         sys.stderr.write(f"secret-run: {e}\n{USAGE}")
         return EXIT_NOT_STARTED
@@ -73,8 +71,14 @@ def _warnings(decl: declaration.Declaration, parent_env: Mapping[str, str]) -> l
     for profile in decl.profiles.values():
         warnings += [f"profile {profile.name!r}: scan folder {f} does not exist" for f in profile.scan if not f.is_dir()]
         for command in profile.commands:
-            if shutil.which(command, path=path) is None:
-                warnings.append(f"profile {profile.name!r}: command {command!r} is not found from here on the PATH it gets")
+            where = f"profile {profile.name!r}: command {command!r}"
+            if "/" in command:
+                file = commands.declared_file(decl, command)
+                warnings += [] if os.access(file, os.X_OK) and file.is_file() else [f"{where} is not a program at {file}"]
+            elif (found := shutil.which(command, path=path)) is None:
+                warnings.append(f"{where} is not found from here on the PATH it gets")
+            else:
+                warnings.append(f"{where} runs what the PATH it gets finds first, here {found}; write a path to pin it")
     return warnings
 
 

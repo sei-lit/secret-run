@@ -53,11 +53,21 @@ that changed are read. In one trial, walking a build cache of 300,000 files took
 on every run. List the folders that the command writes to, not shared caches. When runs that
 scan the same folder overlap, a value that one of them writes there is reported by each of them.
 
-A profile with secrets must list its `commands`. The command given to `secret-run` must be
-one of them, compared exactly as written (`example-deploy` does not match
-`/usr/local/bin/example-deploy`); otherwise nothing is read and the exit code is 2. This keeps
-a shell, which could print a value in a form that is not redacted, from getting the secrets.
-It does not stop a listed command from running other programs.
+A profile with secrets must list its `commands`, and the command given to `secret-run` must be
+one of them; otherwise nothing is read and the exit code is 2. This keeps a shell, which could
+print a value in a form that is not redacted, from getting the secrets. It does not stop a
+listed command from running other programs.
+
+- An entry written as a path (with a `/`) names a file, relative to the folder of the
+  declaration; `~/` at its start is your account's home folder, whatever `HOME` says. The
+  command given matches when it leads to that file from where the run starts:
+  `scripts/deploy`, `./scripts/deploy`, `../scripts/deploy` from a subfolder, an absolute path,
+  or a name that the caller's `PATH` finds there, as the file itself or a link to it under the
+  same name. The run then executes the declared file itself. A `scripts/deploy` in another
+  folder does not match.
+- An entry without a `/` is compared exactly as written (`example-deploy` does not match
+  `/usr/local/bin/example-deploy`), and runs whatever program the `PATH` that the command gets
+  finds first, which the caller sets. Write a path to pin the program.
 
 `secret-run` waits for the command and, unless a terminal has `secret-run` in the
 foreground, for every process the command left running in its process group, for up to 5
@@ -67,9 +77,10 @@ terminal's foreground, where the terminal already sends its own signals to the c
 passes on only SIGTERM. Then it removes its files and looks at the files as usual.
 
 `secret-run check` reads the declaration and reports mistakes without reading any secret. It
-also warns about a `scan` folder that does not exist and about a command in `commands` that is
-not found on the `PATH` that the commands get, either of which may be misspelled, and still
-exits with 0.
+also warns about a `scan` folder that does not exist, about an entry in `commands` written as a
+path that is not a program, and about one without a `/` that is not found on the `PATH` that the
+commands get, any of which may be misspelled. For an entry without a `/` that is found, it says
+which program that `PATH` finds now. It still exits with 0.
 
 The declaration is the file `secrets.toml` in the current directory or the nearest parent
 directory that has one.
