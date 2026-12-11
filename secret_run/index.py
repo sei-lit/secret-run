@@ -19,6 +19,7 @@ from secret_run.matching import MIN_LENGTH, Span, View, forms, needles, normaliz
 HEAD = MIN_LENGTH
 KEEP_SECONDS = 30 * 24 * 60 * 60
 KEY = "key"
+PROFILES, PROFILE_HOME = "profiles", "home"
 SUFFIX = ".index.json"
 
 
@@ -27,8 +28,12 @@ class StateError(Exception):
 
 
 def state_dir() -> Path:
+    home = Path.home()
+    # Not the HOME of a profile with own_home, in a nested run: the hook looks under the user's own HOME.
+    if home.name == PROFILE_HOME and home.parent.parent.name == PROFILES and home.parent.parent.parent.name == "secret-run":
+        return home.parent.parent.parent
     # Under HOME, not TMPDIR: a nested run gets only the passthrough names, so its TMPDIR can differ from the hook's.
-    return Path.home() / ".local" / "state" / "secret-run"
+    return home / ".local" / "state" / "secret-run"
 
 
 def record(values: Mapping[str, bytes]) -> None:
@@ -45,7 +50,8 @@ def record(values: Mapping[str, bytes]) -> None:
     expired = time.time() - KEEP_SECONDS
     for path in directory.iterdir():
         with suppress(FileNotFoundError):
-            if path.name != KEY and path.lstat().st_mtime < expired:
+            info = path.lstat()
+            if path.name != KEY and stat.S_ISREG(info.st_mode) and info.st_mtime < expired:
                 path.unlink()
 
 

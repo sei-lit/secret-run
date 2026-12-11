@@ -14,7 +14,7 @@ RESERVED_PROFILES = frozenset({"check", "canary", "hook"})
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _FLAGS = ("as_file", "allow_short", "stdin", "binary")
-_SECRET_KEYS = {"ref", "source", "env", "suffix", "decode", *_FLAGS}
+_SECRET_KEYS = {"ref", "source", "env", "suffix", "decode", "place", *_FLAGS}
 Linger = Literal["stop", "keep"]
 
 
@@ -34,6 +34,7 @@ class Secret:
     suffix: str
     binary: bool
     decode: str | None
+    place: str | None
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class Profile:
     passthrough: tuple[str, ...]
     expected: tuple[Path, ...]
     linger: Linger
+    own_home: bool
 
 
 @dataclass(frozen=True)
@@ -120,22 +122,32 @@ def _parse(path: Path, data: dict) -> Declaration:
             raise DeclarationError(f"{where}.decode must be \"base64\", not {decode!r}")
         if decode and binary:
             raise DeclarationError(f"{where}: decode keeps every byte of the decoded value, so binary does not apply")
+        place = _place(table["place"], f"{where}.place") if "place" in table else None
+        if place and (as_file or stdin or "env" in table or suffix):
+            raise DeclarationError(f"{where}: place does not go with as_file, stdin, env or suffix")
         ref = _string(table["ref"], f"{where}.ref")
-        secrets[name] = Secret(name, ref, source, as_file, allow_short, env, stdin, suffix, binary, decode)
+        secrets[name] = Secret(name, ref, source, as_file, allow_short, env, stdin, suffix, binary, decode, place)
 
     profiles = {}
     for name, table in _tables(data, "profiles"):
         where = f"profiles.{name}"
         if not _PROFILE_NAME.fullmatch(name) or name in RESERVED_PROFILES:
             raise DeclarationError(f"{where}: {name!r} cannot be a profile name")
-        _keys(table, where, {"secrets", "scan", "commands", "passthrough", "expected", "linger"}, set())
+        _keys(table, where, {"secrets", "scan", "commands", "passthrough", "expected", "linger", "own_home"}, set())
+        own_home = _bool(table, "own_home", where)
         names = _strings(table.get("secrets", []), f"{where}.secrets")
         for secret in names:
             if secret not in secrets:
                 raise DeclarationError(f"{where}.secrets names {secret!r}, which is not in [secrets]")
         if sum(secrets[secret].stdin for secret in names) > 1:
             raise DeclarationError(f"{where} has more than one secret with stdin = true, but a command has one standard input")
-        variables = [secrets[secret].env for secret in names if not secrets[secret].stdin]
+        for secret in names:
+            if secrets[secret].place and not own_home:
+                raise DeclarationError(f"{where} has {secret}, which is placed in a home, so it must say own_home = true")
+        places = [secrets[secret].place for secret in names if secrets[secret].place]
+        if len(set(places)) < len(places):
+            raise DeclarationError(f"{where} has two secrets placed at the same path")
+        variables = [secrets[secret].env for secret in names if not secrets[secret].stdin and not secrets[secret].place]
         if len(set(variables)) < len(variables):
             twice = next(variable for variable in variables if variables.count(variable) > 1)
             raise DeclarationError(f"{where} has two secrets in the variable {twice}")
@@ -152,7 +164,7 @@ def _parse(path: Path, data: dict) -> Declaration:
         linger = table.get("linger", "stop")
         if linger not in get_args(Linger):
             raise DeclarationError(f"{where}.linger must be \"stop\" or \"keep\", not {linger!r}")
-        profiles[name] = Profile(name, names, scan, commands, (*passthrough, *more), expected, linger)
+        profiles[name] = Profile(name, names, scan, commands, (*passthrough, *more), expected, linger, own_home)
 
     return Declaration(path, passthrough, sources, secrets, profiles)
 
@@ -190,6 +202,15 @@ def _strings(value, where: str) -> tuple[str, ...]:
     if not isinstance(value, list):
         raise DeclarationError(f"{where} must be a list of strings")
     return tuple(_string(item, where) for item in value)
+
+
+def _place(value, where: str) -> str:
+    """The path under the home, from one written as ~/path."""
+    path = _string(value, where)
+    parts = path.split("/")
+    if parts[0] != "~" or len(parts) < 2 or any(part in ("", ".", "..") or "\0" in part for part in parts[1:]):
+        raise DeclarationError(f"{where} must be a path under the home, such as \"~/.config/tool/file\", not {path!r}")
+    return "/".join(parts[1:])
 
 
 def _env_name(name: str, where: str) -> None:
