@@ -8,16 +8,41 @@ import stat
 import sys
 import zipfile
 import zlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import BinaryIO
 
 CHUNK = 1 << 20
 
+Stamps = dict[tuple[int, int], tuple[int, int, int]]
 
-def scan(dirs: Iterable[Path], since: float, needles: Mapping[str, list[bytes]], skip: Path) -> list[tuple[str, str]]:
+
+def stamps(dirs: Iterable[Path], since: float, skip: Path) -> Stamps:
+    """The files under dirs that changed at or after since, as they are now; scan leaves them out while they stay so."""
+    return {(info.st_dev, info.st_ino): _stamp(info) for _, info in _changed(dirs, since, skip)}
+
+
+def scan(
+    dirs: Iterable[Path], since: float, needles: Mapping[str, list[bytes]], skip: Path, unchanged: Stamps
+) -> list[tuple[str, str]]:
     """(secret, file) for each secret found in a regular file under dirs that changed at or after since."""
     found = []
+    for top in dirs:
+        if not top.is_dir():
+            sys.stderr.write(f"secret-run: {top} is not a folder, so nothing was looked at in it\n")
+    for path, info in _changed(dirs, since, skip):
+        if unchanged.get((info.st_dev, info.st_ino)) == _stamp(info):
+            continue
+        try:
+            found += _search_file(path, needles)
+        except FileNotFoundError:
+            continue
+        except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as e:
+            sys.stderr.write(f"secret-run: could not look inside {path}: {e}\n")
+    return found
+
+
+def _changed(dirs: Iterable[Path], since: float, skip: Path) -> Iterator[tuple[str, os.stat_result]]:
     for top in dirs:
         for base, subdirs, files in os.walk(top):
             subdirs[:] = [d for d in subdirs if Path(base, d) != skip]
@@ -25,14 +50,18 @@ def scan(dirs: Iterable[Path], since: float, needles: Mapping[str, list[bytes]],
                 path = os.path.join(base, name)
                 try:
                     info = os.lstat(path)
-                    # Symlinks and FIFOs are skipped: a FIFO blocks on open, and a link can lead anywhere.
-                    if stat.S_ISREG(info.st_mode) and max(info.st_mtime, info.st_ctime) >= since:
-                        found += _search_file(path, needles)
                 except FileNotFoundError:
                     continue
-                except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as e:
+                except OSError as e:
                     sys.stderr.write(f"secret-run: could not look inside {path}: {e}\n")
-    return found
+                    continue
+                # Symlinks and FIFOs are skipped: a FIFO blocks on open, and a link can lead anywhere.
+                if stat.S_ISREG(info.st_mode) and max(info.st_mtime, info.st_ctime) >= since:
+                    yield path, info
+
+
+def _stamp(info: os.stat_result) -> tuple[int, int, int]:
+    return info.st_mtime_ns, info.st_ctime_ns, info.st_size
 
 
 def _search_file(path: str, needles: Mapping[str, list[bytes]]) -> list[tuple[str, str]]:

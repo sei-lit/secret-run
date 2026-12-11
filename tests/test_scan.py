@@ -1,3 +1,4 @@
+import os
 import re
 import struct
 import time
@@ -23,6 +24,11 @@ commands = {COMMANDS}
 secrets = ["DUMMY_PEM"]
 commands = {COMMANDS}
 scan = ["{{tmp}}"]
+
+[profiles.misspelled]
+secrets = ["DUMMY_TOKEN"]
+commands = {COMMANDS}
+scan = ["./biuld"]
 """
 REPORT = re.compile(rb"^secret-run: (\w+) was written to (.+)$", re.MULTILINE)
 
@@ -52,6 +58,31 @@ class ScanTest(unittest.TestCase):
         r = self.h.run("upload", "--", *self.h.child("--exit", "3"))
         self.assertEqual(r.exit_code, 3, r.stderr)
         self.assertEqual(self.reported(r.stderr), set())
+
+    def test_86_says_what_the_command_exited_with(self):
+        # Design review: 86 replaced the command's own exit code, which was then lost.
+        r = self.h.run("upload", "--", "/bin/sh", "-c", 'printf %s "$DUMMY_TOKEN" > written.log; exit 3')
+        self.assertEqual(r.exit_code, 86, r.stderr)
+        self.assertIn(b"/bin/sh exited with 3", r.stderr)
+
+    def test_a_file_that_the_run_before_wrote_just_before_is_not_reported_again(self):
+        # Design review: a run started within a second of the previous one reported that run's file as its own.
+        first = self.h.run("upload", "--", "/bin/sh", "-c", 'printf %s "$DUMMY_TOKEN" > written.log')
+        self.assertEqual(first.exit_code, 86, first.stderr)
+        os.utime(self.h.work / "written.log")
+        r = self.h.run("upload", "--", "true")
+        self.assertEqual(r.exit_code, 0, r.stderr)
+
+    def test_a_file_that_the_command_writes_again_is_reported_again(self):
+        (self.h.work / "written.log").write_text("nothing secret\n")
+        r = self.h.run("upload", "--", "/bin/sh", "-c", 'printf %s "$DUMMY_TOKEN" > written.log')
+        self.assertEqual(r.exit_code, 86, r.stderr)
+
+    def test_a_scan_folder_that_is_not_there_is_reported(self):
+        # Design review: a misspelled scan folder was looked at silently, so nothing was found.
+        r = self.h.run("misspelled", "--", "true")
+        self.assertEqual(r.exit_code, 0, r.stderr)
+        self.assertIn(f"{self.h.work}/biuld is not a folder".encode(), r.stderr)
 
     def test_files_that_changed_before_the_run_are_not_reported(self):
         (self.h.work / "old.log").write_text(self.h.values["DUMMY_TOKEN"])

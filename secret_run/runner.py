@@ -17,7 +17,7 @@ from secret_run import index, tempfiles
 from secret_run.declaration import Declaration, Profile
 from secret_run.environment import build_env
 from secret_run.redact import MIN_LENGTH, Redactor, variants
-from secret_run.scan import scan
+from secret_run.scan import scan, stamps
 from secret_run.source import CommandSource, FetchError
 
 EXIT_FOUND = 86
@@ -27,6 +27,7 @@ FORWARDED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUI
 
 
 def fetch_secrets(decl: Declaration, profile: Profile) -> dict[str, bytes]:
+    """The value of each secret of the profile; a value too short to be looked for stops the run unless allowed."""
     values = {}
     for name in profile.secrets:
         secret = decl.secrets[name]
@@ -34,6 +35,13 @@ def fetch_secrets(decl: Declaration, profile: Profile) -> dict[str, bytes]:
             values[name] = CommandSource(secret.source, decl.sources[secret.source]).fetch(secret.ref)
         except FetchError as e:
             raise FetchError(f"secret {name}: {e}") from None
+        if not variants(values[name]):
+            if not secret.allow_short:
+                raise FetchError(
+                    f"secret {name} is shorter than {MIN_LENGTH} bytes, so it could be neither redacted nor looked for;"
+                    " declare allow_short = true to pass it anyway"
+                )
+            sys.stderr.write(f"secret-run: {name} is shorter than {MIN_LENGTH} bytes, so it is not redacted or looked for\n")
     return values
 
 
@@ -53,15 +61,16 @@ def run(
         except (OSError, index.StateError) as e:
             sys.stderr.write(f"secret-run: the hook will not find these secrets, as their index could not be written: {e}\n")
     needles = {name: variants(value) for name, value in values.items()}
-    for name, value in values.items():
-        if len(value) < MIN_LENGTH:
-            sys.stderr.write(f"secret-run: {name} is shorter than {MIN_LENGTH} bytes, so it is not redacted or looked for\n")
     started = scan_start()
+    earlier = stamps(profile.scan, started, skip=base) if needles else {}
     exit_code, _ = execute(decl, command, parent_env, files, values, needles, base)
-    found = scan(profile.scan, started, needles, skip=base) if needles else []
+    found = scan(profile.scan, started, needles, skip=base, unchanged=earlier) if needles else []
     for secret, path in found:
         sys.stderr.write(f"secret-run: {secret} was written to {path}\n")
-    return EXIT_FOUND if found else exit_code
+    if found:
+        sys.stderr.write(f"secret-run: exiting with {EXIT_FOUND}; {command[0]} exited with {exit_code}\n")
+        return EXIT_FOUND
+    return exit_code
 
 
 def scan_start() -> float:

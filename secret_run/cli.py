@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 from secret_run import canary, declaration, hook, runner
 from secret_run.declaration import DeclarationError
+from secret_run.environment import build_env
 from secret_run.source import FetchError
 from secret_run.tempfiles import SecretFileError
 
@@ -34,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args == ["check"]:
             decl = declaration.load(declaration.find(Path.cwd()))
+            for warning in _warnings(decl, os.environ):
+                sys.stderr.write(f"secret-run: warning: {warning}\n")
             print(f"{decl.path}: ok, {len(decl.profiles)} profiles and {len(decl.secrets)} secrets")
             return 0
         is_canary = args[:1] == ["canary"]
@@ -59,6 +64,18 @@ def main(argv: list[str] | None = None) -> int:
     except (DeclarationError, FetchError, SecretFileError) as e:
         sys.stderr.write(f"secret-run: {e}\n")
         return EXIT_NOT_STARTED
+
+
+def _warnings(decl: declaration.Declaration, parent_env: Mapping[str, str]) -> list[str]:
+    """Places and commands that a profile names but that are not there, which may be misspelled."""
+    path = os.pathsep.join(os.get_exec_path(build_env(parent_env, decl.passthrough, {})))
+    warnings = []
+    for profile in decl.profiles.values():
+        warnings += [f"profile {profile.name!r}: scan folder {f} does not exist" for f in profile.scan if not f.is_dir()]
+        for command in profile.commands:
+            if shutil.which(command, path=path) is None:
+                warnings.append(f"profile {profile.name!r}: command {command!r} is not found from here on the PATH it gets")
+    return warnings
 
 
 def parse_run(args: list[str], is_canary: bool = False) -> tuple[str, set[str], list[Path], list[str]]:

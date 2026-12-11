@@ -66,7 +66,7 @@ class ClosedEnvironmentTest(unittest.TestCase):
     def test_a_value_that_cannot_be_put_in_the_environment_exits_2(self):
         for label, value in (("empty", ""), ("NUL byte", "before\0after")):
             with self.subTest(label):
-                self.h.values_file.write_text(json.dumps({self.h.ref("DUMMY_TOKEN"): value, self.h.ref("DUMMY_PASS"): "x"}))
+                self.h.values_file.write_text(json.dumps({self.h.ref("DUMMY_TOKEN"): value, self.h.ref("DUMMY_PASS"): "x" * 8}))
                 received = self.h.out / "env.json"
                 r = self.h.run("upload", "--", *self.h.child("--env-json", str(received)))
                 self.assertEqual(r.exit_code, 2)

@@ -13,7 +13,7 @@ MIN_LINE_LENGTH = 16
 
 
 def variants(value: bytes) -> list[bytes]:
-    """The value, eight forms of it, and each long line of it on its own; longest first."""
+    """The value, eight forms of it, and each long line of a text value on its own; longest first."""
     if len(value) < MIN_LENGTH:
         return []
     forms = [
@@ -34,7 +34,8 @@ def variants(value: bytes) -> list[bytes]:
             shlex.quote(text).encode(),
             text.replace("\\n", "\n").encode(),
         ]
-    lines = value.replace(b"\\n", b"\n").split(b"\n")
+    # Only text has lines: the newline bytes of a binary value would cut it into thousands of forms.
+    lines = value.replace(b"\\n", b"\n").split(b"\n") if text is not None else []
     if len(lines) > 1:
         # Armor lines (-----BEGIN ...-----) are skipped: they are in every key file, not only this one.
         forms += [line for line in lines if len(line) >= MIN_LINE_LENGTH and not line.startswith(b"-----")]
@@ -70,12 +71,18 @@ class Redactor:
     def _start_of_a_value(self, data: bytes) -> int:
         longest = 0
         for form, _ in self._pairs:
-            i = data.find(form[:1], max(len(data) - len(form) + 1, 0))
+            # The first 8 bytes, not the first byte: one byte turns up every few hundred, and each is compared at length.
+            head, lowest = form[:MIN_LENGTH], max(len(data) - len(form) + 1, 0)
+            i = data.find(head, lowest)
             while i != -1 and len(data) - i > longest:
                 if form.startswith(data[i:]):
                     longest = len(data) - i
                     break
-                i = data.find(form[:1], i + 1)
+                i = data.find(head, i + 1)
+            for i in range(max(len(data) - len(head) + 1, lowest), len(data) - longest):
+                if head.startswith(data[i:]):
+                    longest = len(data) - i
+                    break
         return longest
 
     def _outside_values(self, data: bytes, cut: int) -> int:
