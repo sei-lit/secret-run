@@ -12,7 +12,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import BinaryIO
 
-from secret_run.matching import Finder
+from secret_run.matching import Finder, normalize, unfinished
 
 CHUNK = 1 << 20
 
@@ -85,12 +85,15 @@ def _search_file(path: str, finder: Finder) -> list[tuple[str, str]]:
 
 def _search(stream: BinaryIO, finder: Finder) -> list[str]:
     overlap = max(finder.longest - 1, 0)
-    found, tail = set(), b""
+    found, tail, normalized_tail, unfinished_escape = set(), b"", b"", b""
     try:
         while chunk := stream.read(CHUNK):
-            data = tail + chunk
-            found |= finder.names_in(data)
-            tail = data[len(data) - overlap :] if overlap else b""
+            data, unread = tail + chunk, unfinished_escape + chunk
+            unfinished_escape = unread[len(unread) - unfinished(unread) :]
+            normalized = normalized_tail + normalize(unread[: len(unread) - len(unfinished_escape)])
+            found |= finder.names_in(data, normalized)
+            tail = data[max(len(data) - overlap, 0) :]
+            normalized_tail = normalized[max(len(normalized) - overlap, 0) :]
     except (OSError, EOFError, zlib.error):
         pass  # A file cut short, being written or broken, is searched as far as it can be read.
-    return sorted(found)
+    return sorted(found | finder.names_in(b"", normalized_tail + normalize(unfinished_escape)))
