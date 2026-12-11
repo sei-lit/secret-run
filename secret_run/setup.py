@@ -74,7 +74,7 @@ def run(path: Path, write: bool, env: Mapping[str, str]) -> int:
     # After the write, not before: Claude Code may write the file while the hook is tried, and that change would be lost.
     problems = _problems(settings, env)
     again = "" if path == user_settings(env) else f" --settings {shlex.quote(str(path))}"
-    print(_report(path, missing, write, original is None, backup, problems, f"secret-run setup{again} --write", _style(env)))
+    print(_report(path, missing, write, backup, problems, f"secret-run setup{again} --write", _style(env)))
     return EXIT_MISSING if problems or (missing and not write) else 0
 
 
@@ -82,7 +82,6 @@ def _report(
     path: Path,
     missing: list[Entry],
     write: bool,
-    created: bool,
     backup: Path | None,
     problems: list[tuple[str, str | None]],
     command: str,
@@ -93,7 +92,7 @@ def _report(
     if not missing:
         lines = [style(f"{_tilde(path)} has all {len(ENTRIES)} entries that the secret-run hook needs.", "1")]
     elif write:
-        lines = [style(f"Added {n} {entries} to {_tilde(path)}{' (a new file)' if created else ''}:", "1"), ""]
+        lines = [style(f"Added {n} {entries} to {_tilde(path)}{'' if backup else ' (a new file)'}:", "1"), ""]
     else:
         lines = [style(f"{n} of {len(ENTRIES)} entries {'is' if n == 1 else 'are'} missing in {_tilde(path)}:", "1"), ""]
     width = max((len(entry.shown) for entry in missing), default=0)

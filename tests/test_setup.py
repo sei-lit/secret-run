@@ -90,6 +90,7 @@ class SetupTest(unittest.TestCase):
     def test_write_gives_the_settings_of_the_readme_and_a_second_write_changes_nothing(self):
         r = self.setup("--write")
         self.assertEqual(r.exit_code, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith(b"Added 5 entries to ~/.claude/settings.json (a new file):\n"), r.stdout)
         self.assertEqual(self.read_settings(), readme_settings())
         written = self.settings.read_bytes()
         again = self.setup("--write")
@@ -188,7 +189,9 @@ class SetupTest(unittest.TestCase):
 
     def test_an_empty_file_counts_as_no_settings(self):
         self.write_settings("")
-        self.assertEqual(self.setup("--write").exit_code, 0)
+        r = self.setup("--write")
+        self.assertEqual(r.exit_code, 0)
+        self.assertTrue(r.stdout.startswith(b"Added 5 entries to ~/.claude/settings.json:\n"), r.stdout)
         self.assertEqual(self.read_settings(), readme_settings())
 
     def test_an_older_secret_run_that_the_hook_would_start_is_named(self):
@@ -198,6 +201,7 @@ class SetupTest(unittest.TestCase):
                 self.install(script)
                 r = self.setup("--write")
                 self.assertEqual(r.exit_code, 1)
+                self.assertIn(b"\n\n1 problem:\n", r.stdout)
                 self.assertIn(OLDER, flat(r.stdout))
                 self.assertIn(named(self.program), r.stdout)
                 self.assertEqual(self.read_settings(), readme_settings())
