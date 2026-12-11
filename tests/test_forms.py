@@ -1,5 +1,6 @@
 """The forms of a value that the design review wrote out, through the relay, the scan and the hook."""
 
+import base64
 import json
 import re
 import secrets
@@ -26,11 +27,18 @@ commands = {COMMANDS}
 REPORT = re.compile(r"^secret-run: API_KEY was written to .*/build/forms/(.+)\.txt$", re.MULTILINE)
 
 
+def redacted(label: str, value: bytes) -> str:
+    """A form once redacted: of the base64 of user:value, the 7 characters that also hold user: are left."""
+    left = base64.b64encode(b"user:" + value)[:7].decode() if label == "base64-of-user-colon-value" else ""
+    return left + "[REDACTED:API_KEY]"
+
+
 class FormsTest(unittest.TestCase):
     def setUp(self):
         self.h = Harness(self)
         # Characters that XML and properties files escape, and a colon and space that a comparison leaves out.
-        self.h.put("API_KEY", b"dmy_" + secrets.token_hex(12).encode() + b"&<=: x")
+        self.value = b"dmy_" + secrets.token_hex(12).encode() + b"&<=: x"
+        self.h.put("API_KEY", self.value)
         self.h.put("KEYSTORE", secrets.token_bytes(2047) + b"k")
         self.h.put("CRLF_KEY", b"dmy_" + secrets.token_hex(12).encode(), end=b"\r\n")
         self.h.put("SPACE_KEY", b"dmy_" + secrets.token_hex(12).encode(), end=b" \n")
@@ -39,7 +47,7 @@ class FormsTest(unittest.TestCase):
     def test_each_form_in_output_is_redacted(self):
         r = self.h.run("forms", "--", *self.h.tool("forms", "API_KEY"))
         self.assertEqual(r.exit_code, 0, r.stderr)
-        self.assertEqual(r.stdout.decode(), "".join(f"{label}: [REDACTED:API_KEY]\n" for label in FORMS))
+        self.assertEqual(r.stdout.decode(), "".join(f"{label}: {redacted(label, self.value)}\n" for label in FORMS))
 
     def test_each_form_written_to_a_file_is_found(self):
         r = self.h.run("forms", "--", *self.h.tool("forms", "API_KEY", "build/forms"))
@@ -55,7 +63,7 @@ class FormsTest(unittest.TestCase):
                 hooked = self.h.run("hook", input=json.dumps(event).encode())
                 self.assertEqual(hooked.exit_code, 0, hooked.stderr)
                 updated = json.loads(hooked.stdout)["hookSpecificOutput"]["updatedToolOutput"]
-                self.assertEqual(updated["stdout"], "[REDACTED:API_KEY]")
+                self.assertEqual(updated["stdout"], redacted(label, self.value))
 
     def test_the_base64_of_a_binary_value_cut_into_lines_is_redacted_whole(self):
         r = self.h.run("keystore", "--", *self.h.tool("forms", "KEYSTORE"))
@@ -68,6 +76,7 @@ class FormsTest(unittest.TestCase):
                 r = self.h.run("padded", "--", *self.h.tool("forms", name))
                 self.assertEqual(r.exit_code, 0, r.stderr)
                 self.assertIn(f"\ntrimmed: [REDACTED:{name}]\n".encode(), r.stdout)
+                self.assertIn(f"\nbase64-trimmed: [REDACTED:{name}]\n".encode(), r.stdout)
 
 
 if __name__ == "__main__":

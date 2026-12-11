@@ -83,13 +83,18 @@ class CanaryTest(unittest.TestCase):
 
     def test_a_fake_value_has_the_shape_of_the_real_one_so_a_tool_that_parses_it_goes_on(self):
         # Design review: a fake PEM key stopped a tool that reads a JSON credential before it wrote anything.
-        for field, shape in (("account", r"[a-z]{8}@[a-z]{5}-[a-z]{9}\.[a-z]{7}\.[a-z]{3}"), ("key_id", r"([a-z][0-9]){20}")):
-            with self.subTest(field):
-                r = self.h.run("canary", "publish", "--", *self.h.tool("json-field", "CREDENTIAL", field))
-                self.assertEqual(r.exit_code, 0, r.stderr)
-                printed = r.stdout.decode().removeprefix(f"{field}: ").strip()
-                self.assertRegex(printed, f"^{shape}$")
-                self.assertNotEqual(printed, self.credential[field])
+        r = self.h.run("canary", "publish", "--", *self.h.tool("json-field", "CREDENTIAL", "account"))
+        self.assertEqual(r.exit_code, 0, r.stderr)
+        printed = r.stdout.decode().removeprefix("account: ").strip()
+        self.assertRegex(printed, r"^[a-z]{8}@[a-z]{5}-[a-z]{9}\.[a-z]{7}\.[a-z]{3}$")
+        self.assertNotEqual(printed, self.credential["account"])
+
+    def test_a_field_of_a_json_value_written_on_its_own_is_recorded(self):
+        # Design review: an id printed alone was not followed, as only the whole value and its lines were looked for.
+        r = self.h.run("canary", "publish", "--", *self.h.tool("json-field", "CREDENTIAL", "key_id"))
+        self.assertEqual(r.exit_code, 0, r.stderr)
+        self.assertEqual(r.stdout, b"key_id: [REDACTED:CREDENTIAL]\n")
+        self.assertEqual(self.record()["publish"]["written_to"]["CREDENTIAL"], ["stdout"])
 
     def test_no_part_of_a_real_value_is_in_a_fake_one(self):
         for name, path in (("CREDENTIAL", self.h.out / "credential.json"), ("BLOB", self.h.out / "blob")):

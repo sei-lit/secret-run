@@ -26,12 +26,29 @@ secret-run sign --file SIGNING_KEY -- example-signer --key-file "{SIGNING_KEY}" 
 ```
 
 While the command runs, `secret-run` relays its standard output and standard error and replaces
-each secret with `[REDACTED:NAME]`: the value itself; its base64, base64url, URL-encoded, hex,
-shell-quoted, JSON-escaped and backslash-escaped forms; the form with `\n` turned into newlines;
-and each line of a multi-line text value. A value cut in two between writes is still caught. With
-a profile that has no secrets, the output is not relayed at all. A value that a command computes
-from a secret, such as a token it signs with a key or a hash, is not a form of the secret and is
-neither redacted nor looked for.
+each secret with `[REDACTED:NAME]`: the value itself; its base64 and base64url (with and without
+`=` padding), URL-encoded, hex (lower and upper case), UTF-16, shell-quoted, JSON-escaped and
+backslash-escaped forms; the characters of its base64 that come from the value alone when it
+follows other bytes, as in the base64 of `user:value`; the form with `\n` turned into newlines;
+and the same forms of the value without the spaces and line breaks at its start and end. A value
+cut in two between writes is still caught. With a profile that has no secrets, the output is not
+relayed at all. A value that a command computes from a secret, such as a token it signs with a
+key, a hash, or the value reversed, is not a form of the secret and is neither redacted nor
+looked for.
+
+A value is also cut into the parts that a program may write on their own, and the same forms of
+each part are redacted:
+
+- The body of a PEM key, joined into one line.
+- Each line of 16 bytes or more of a multi-line text value, except armor lines
+  (`-----BEGIN ...-----`).
+- For a JSON object or array, its strings instead of its lines, at any depth and also inside a
+  string that holds JSON. If some of them look made by a program (letters and digits alternate,
+  as in a token, a key or an id) or hold a PEM key, only those are parts; otherwise every string
+  of 8 bytes or more is. So the lines that a credential file shares with every other of its kind,
+  such as its type or the address of its service, are neither redacted nor reported. Numbers are
+  not parts, and neither is a plain string, such as a name or an address, in a value that also
+  holds a token.
 
 Forms are compared after leaving out spaces, tabs, line breaks and colons, and after undoing XML
 character references (`&amp;`, `&lt;`, `&#65;`) and backslash escapes (`\=`, `\:`, `\ `), in both

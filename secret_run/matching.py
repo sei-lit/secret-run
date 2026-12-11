@@ -8,7 +8,7 @@ import json
 import re
 import shlex
 import urllib.parse
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 
 MIN_LENGTH = 8
 MIN_LINE_LENGTH = 16
@@ -21,6 +21,7 @@ _BACKSLASH_ESCAPES = re.compile(rb"\\(.)", re.DOTALL)
 _TOKENS = re.compile(_ESCAPE + rb"|[ \t\r\n\f\v:]+", re.DOTALL)
 _PARTIAL_ENTITY = re.compile(rb"&#?[0-9A-Za-z]{0,5}\Z")
 _ENTITIES = {b"amp": b"&", b"lt": b"<", b"gt": b">", b"quot": b'"', b"apos": b"'"}
+_PEM_BODY = re.compile(rb"-----BEGIN [^\n-]*-----(.*?)-----END ", re.DOTALL)
 _WHITESPACE_ESCAPES = {b"n": b"\n", b"r": b"\r", b"t": b"\t", b"f": b"\f", b"v": b"\v"}
 
 Span = tuple[int, int, str]
@@ -109,33 +110,80 @@ def start_of_last(data: bytes, length: int) -> int:
 
 
 def forms(value: bytes) -> list[bytes]:
-    """The value, eight forms of it, and each long line of a text value on its own; longest first."""
+    """The value, its forms, and the forms of each part of it that a program may write on its own; longest first."""
+    return sorted({form for form in _forms(value) if len(form) >= MIN_LENGTH}, key=len, reverse=True)
+
+
+def _forms(value: bytes) -> set[bytes]:
     if len(value) < MIN_LENGTH:
-        return []
-    found = [
-        value,
-        base64.b64encode(value),
-        base64.urlsafe_b64encode(value).rstrip(b"="),
-        urllib.parse.quote_from_bytes(value, safe="").encode(),
-        value.hex().encode(),
-    ]
+        return set()
+    found = set(_encodings(value))
     try:
         text = value.decode()
     except UnicodeDecodeError:
         text = None
     if text is not None:
-        found += [
+        found |= {
             text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").encode(),
             json.dumps(text)[1:-1].encode(),
             shlex.quote(text).encode(),
             text.replace("\\n", "\n").encode(),
-        ]
-    # Only text has lines: the newline bytes of a binary value would cut it into thousands of forms.
-    lines = value.replace(b"\\n", b"\n").split(b"\n") if text is not None else []
-    if len(lines) > 1:
-        # Armor lines (-----BEGIN ...-----) are skipped: they are in every key file, not only this one.
-        found += [line for line in lines if len(line) >= MIN_LINE_LENGTH and not line.startswith(b"-----")]
-    return sorted({form for form in found if len(form) >= MIN_LENGTH}, key=len, reverse=True)
+            text.encode("utf-16-le"),
+            text.encode("utf-16-be"),
+        }
+        unescaped = value.replace(b"\\n", b"\n")
+        found |= {b"".join(body.split()) for body in _PEM_BODY.findall(unescaped)}
+        fields = _fields(text)
+        if fields is not None:
+            for field in fields:
+                found |= _forms(field.encode())
+        else:
+            # Armor lines (-----BEGIN ...-----) are skipped: they are in every key file, not only this one.
+            lines = unescaped.split(b"\n")
+            found |= {line for line in lines if len(lines) > 1 and len(line) >= MIN_LINE_LENGTH and not line.startswith(b"-----")}
+    if value.strip() != value:
+        found |= _forms(value.strip())
+    return found
+
+
+def _encodings(value: bytes) -> list[bytes]:
+    found = [value, urllib.parse.quote_from_bytes(value, safe="").encode(), value.hex().encode(), value.hex().upper().encode()]
+    for encode in (base64.b64encode, base64.urlsafe_b64encode):
+        found += [encode(value), encode(value).rstrip(b"=")]
+        # After k bytes of something else, as in the base64 of user:value: only the characters made of the value alone.
+        found += [encode(bytes(k) + value)[k and k + 1 : (k + len(value)) // 3 * 4] for k in range(3)]
+    return found
+
+
+def _fields(text: str) -> list[str] | None:
+    """The strings in a JSON object or array, at any depth, that may be secret on their own; None for other text."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, (dict, list)):
+        return None
+    strings = [string for string in _strings(data) if len(string.encode()) >= MIN_LENGTH]
+    # Not every string when some look made by a program: the others (a kind, an address) are the same in other files.
+    made = [string for string in strings if _looks_made(string) or "-----BEGIN " in string]
+    return made or strings
+
+
+def _strings(data) -> Iterator[str]:
+    if isinstance(data, dict):
+        data = list(data.values())
+    if isinstance(data, list):
+        for item in data:
+            yield from _strings(item)
+    elif isinstance(data, str):
+        inner = _fields(data)
+        yield from [data] if inner is None else inner
+
+
+def _looks_made(string: str) -> bool:
+    """Whether letters and digits alternate as in a token or an id, not as in a name, an address or a word."""
+    changes = sum(1 for a, b in zip(string, string[1:]) if a.isdigit() != b.isdigit() and (a + b).isalnum())
+    return changes >= max(2, len(string) // 8)
 
 
 def needles(found: Iterable[bytes]) -> list[bytes]:
@@ -152,6 +200,7 @@ class Finder:
         self.needles = [(needle, name) for name, found in forms_of.items() for needle in needles(found)]
         self.needles.sort(key=lambda pair: len(pair[0]), reverse=True)
         self.longest = max((len(form) for form, _ in self.pairs), default=0)
+        self._enough = _without_longer(self.pairs), _without_longer(self.needles)
 
     def find(self, data: bytes, before: bytes = b"") -> list[Span]:
         """(start, end, secret) for each place in data that holds a form; before is the normalized end of earlier data."""
@@ -169,8 +218,18 @@ class Finder:
         return spans
 
     def names_in(self, data: bytes, normalized: bytes) -> set[str]:
-        found = {name for form, name in self.pairs if form in data}
-        return found | {name for needle, name in self.needles if needle in normalized}
+        shortest_pairs, shortest_needles = self._enough
+        found = {name for form, name in shortest_pairs if form in data}
+        return found | {name for needle, name in shortest_needles if needle in normalized}
+
+
+def _without_longer(pairs: list[tuple[bytes, str]]) -> list[tuple[bytes, str]]:
+    """The pairs whose form holds no other form of the same secret, which is then in the data too."""
+    kept: list[tuple[bytes, str]] = []
+    for form, name in sorted(pairs, key=lambda pair: len(pair[0])):
+        if not any(other in form for other, owner in kept if owner == name):
+            kept.append((form, name))
+    return kept
 
 
 def start_of_a_value(data: bytes, pairs: Iterable[tuple[bytes, str]]) -> int:
