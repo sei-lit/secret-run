@@ -129,10 +129,10 @@ class Harness:
     def ref(name: str) -> str:
         return f"example-vault/{name}/credential"
 
-    def declare(self, profiles: str, as_file: tuple[str, ...] = (), keys: dict[str, str] | None = None) -> None:
+    def declare(self, profiles: str, as_file: tuple[str, ...] = (), keys: dict[str, str] | None = None, version: int = 1) -> None:
         """Write work/secrets.toml with every stored value declared, with the given keys, and the given profiles."""
         source = [sys.executable, str(FAKES / "fake_source.py"), str(self.values_file), str(self.source_log), "{ref}"]
-        lines = ["version = 1", f"passthrough = {toml_list(PASSTHROUGH)}", 'default_source = "vault"', ""]
+        lines = [f"version = {version}", f"passthrough = {toml_list(PASSTHROUGH)}", 'default_source = "vault"', ""]
         lines += ["[sources.vault]", f"command = {toml_list(source)}", ""]
         for name in [*self.values, *self.raw]:
             lines += [f"[secrets.{name}]", f'ref = "{self.ref(name)}"']

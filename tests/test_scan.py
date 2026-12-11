@@ -90,9 +90,11 @@ class ScanTest(unittest.TestCase):
         r = self.h.run("upload", "--", "true")
         self.assertEqual(r.exit_code, 0, r.stderr)
 
-    def test_folders_that_the_profile_does_not_declare_are_not_looked_at(self):
+    def test_a_profile_without_scan_looks_beside_the_declaration_and_under_your_home(self):
         r = self.h.run("unscanned", "--", *self.h.child("--emit"))
-        self.assertEqual(r.exit_code, 0, r.stderr)
+        self.assertEqual(r.exit_code, 86, r.stderr)
+        files = ["work/fake.log", "work/fake.log.gz (gzip)", "work/fake.zip!child.log", "work/fake.zip!grandchild.log", "home/fake-outside.log"]
+        self.assertEqual(self.reported(r.stderr), {("DUMMY_TOKEN", f) for f in files})
 
     def test_a_named_pipe_in_a_scanned_folder_does_not_stop_the_scan(self):
         r = self.h.run("upload", "--", *self.h.child("--mkfifo", str(self.h.work / "pipe")))

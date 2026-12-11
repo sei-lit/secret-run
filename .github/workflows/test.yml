@@ -11,7 +11,11 @@ jobs:
   test:
     # Pushes to this repository already run the tests; pull_request runs only for forks.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # macOS too: there the files that changed under the home are learned from the system's record, not by walking.
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

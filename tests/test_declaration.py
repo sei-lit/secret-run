@@ -22,7 +22,7 @@ commands = ["example-deploy"]
 
 MISTAKES = {
     "no version": VALID.replace("version = 1\n", ""),
-    "a version this tool does not read": VALID.replace("version = 1", "version = 2"),
+    "a version this tool does not read": VALID.replace("version = 1", "version = 3"),
     "the version as a string": VALID.replace("version = 1", 'version = "1"'),
     "a misspelled top-level key": 'pasthrough = ["HOME"]\n' + VALID,
     "a misspelled key in a secret": VALID.replace('ref = "', 'reff = "'),

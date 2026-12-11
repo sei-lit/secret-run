@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import glob
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO
 
-from secret_run import homes, index, processes, tempfiles
+from secret_run import changes, homes, index, processes, tempfiles
 from secret_run.declaration import Declaration, DeclarationError, Linger, Profile
 from secret_run.environment import build_env
 from secret_run.matching import MIN_LENGTH, Finder, forms, normalize
@@ -24,6 +25,8 @@ from secret_run.source import CommandSource, FetchError
 
 EXIT_FOUND = 86
 HOOK_SECONDS = 10 * 60
+# Less than the hook's REFUSE_SECONDS, so that it refuses commands for as long as a run with secrets goes on.
+USE_SECONDS = 60
 # How long to wait, after the command has ended, for what it started in the background.
 GRACE_SECONDS = 5
 STOP_SECONDS = 2
@@ -69,14 +72,19 @@ def run(
             index.record(values)
         except (OSError, index.StateError) as e:
             sys.stderr.write(f"secret-run: the hook will not find these secrets, as their index could not be written: {e}\n")
+        _note_use()
     needles = {name: forms(value) for name, value in values.items()}
     started = scan_start()
     folders = homes.folders(decl, profile)
     earlier = stamps(folders, started, skip=base) if needles else {}
+    mark = changes.mark() if needles else None
 
     def report() -> list[tuple[str, str]]:
         """Say where each secret was found in the files, and return those that are not where the profile expects it."""
-        found = scan(folders, started, needles, skip=base, unchanged=earlier) if needles else []
+        if not needles:
+            return []
+        elsewhere = changes.changed(changes.places(decl.path), mark, skip=[base])
+        found = scan(folders, started, needles, skip=base, unchanged=earlier, more=elsewhere)
         expected = {os.path.realpath(file) for pattern in profile.expected for file in glob.glob(str(pattern), recursive=True)}
         for secret, place in [(secret, place) for secret, file, place in found if os.path.realpath(file) in expected]:
             sys.stderr.write(f"secret-run: {secret} is in {place}, where the profile expects it\n")
@@ -106,6 +114,8 @@ def run(
     finally:
         if guard:
             guard.done()
+        if values:
+            _note_use()
 
 
 def _check_hook(decl: Declaration) -> None:
@@ -157,11 +167,21 @@ def _watch(told_by: int, after_a_kill: Callable[[int, bool], None]) -> None:
     os.dup2(null, 0)
     os.dup2(null, 1)
     told = b""
-    while chunk := os.read(told_by, 64):
+    while True:
+        if not select.select([told_by], [], [], USE_SECONDS)[0]:
+            _note_use()
+            continue
+        if not (chunk := os.read(told_by, 64)):
+            break
         told += chunk
     if told.endswith(b" started"):
         pid, own_group, _ = told.split()
         after_a_kill(int(pid), own_group == b"1")
+
+
+def _note_use() -> None:
+    with suppress(OSError, index.StateError):
+        index.used()
 
 
 def scan_start() -> float:

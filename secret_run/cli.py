@@ -8,7 +8,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from secret_run import canary, commands, declaration, homes, hook, pipe, runner, setup
+from secret_run import canary, changes, commands, declaration, homes, hook, pipe, runner, setup
 from secret_run.declaration import DeclarationError
 from secret_run.environment import build_env
 from secret_run.setup import SetupError
@@ -19,7 +19,7 @@ USAGE = """\
 usage: secret-run <profile> [--file NAME]... -- <command> [args...]
        secret-run canary <profile> [--file NAME]... [--look-in DIR]... -- <command> [args...]
        secret-run check
-       secret-run hook
+       secret-run hook [--no-refuse]
        secret-run setup [--settings FILE] [--write]
        <command> | secret-run redact
 """
@@ -35,8 +35,8 @@ def main(argv: list[str] | None = None) -> int:
     if args[:1] in (["-h"], ["--help"]):
         sys.stdout.write(USAGE)
         return 0
-    if args == ["hook"]:
-        return hook.main(sys.stdin.buffer, sys.stdout)
+    if args in (["hook"], ["hook", "--no-refuse"]):
+        return hook.main(sys.stdin.buffer, sys.stdout, refuse=len(args) == 1)
     if args == ["redact"]:
         return pipe.main(sys.stdin.fileno(), sys.stdout.fileno())
     try:
@@ -81,8 +81,9 @@ def _warnings(decl: declaration.Declaration, parent_env: Mapping[str, str]) -> l
     for profile in decl.profiles.values():
         path = os.pathsep.join(os.get_exec_path(build_env(parent_env, profile.passthrough, {})))
         warnings += [f"profile {profile.name!r}: scan folder {f} does not exist" for f in profile.scan if not f.is_dir()]
+        looked_at = [*homes.folders(decl, profile), *(changes.places(decl.path) if profile.secrets else [])]
         for pattern in profile.expected:
-            if not any(pattern.is_relative_to(folder) for folder in homes.folders(decl, profile)):
+            if not any(pattern.is_relative_to(folder) for folder in looked_at):
                 warnings.append(f"profile {profile.name!r}: expected {pattern} is in no scan folder, so nothing is looked for there")
         for command in profile.commands:
             where = f"profile {profile.name!r}: command {command!r}"
