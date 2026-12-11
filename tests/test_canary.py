@@ -27,7 +27,7 @@ secrets = ["CREDENTIAL", "BLOB"]
 commands = {COMMANDS}
 
 [profiles.sign-p256]
-secrets = ["P256_KEY"]
+secrets = ["P256_KEY", "P256_PUBLIC_KEY"]
 commands = {COMMANDS}
 """
 FAKE_KEY_MARK = b"canary--"
@@ -36,13 +36,21 @@ P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 P256_HEAD = bytes.fromhex("3041020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420")
 
 
+def pem(label: str, body: bytes) -> bytes:
+    encoded = base64.b64encode(body).decode()
+    lines = [encoded[i : i + 64] for i in range(0, len(encoded), 64)]
+    return "\n".join([f"-----BEGIN {label}-----", *lines, f"-----END {label}-----", ""]).encode()
+
+
 def dummy_p256_key() -> bytes:
     """A key file in the layout that key tools write for P-256: random numbers, and a public key that is not checked."""
     body = bytes.fromhex("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420") + secrets.token_bytes(32)
-    body += bytes.fromhex("a144034200") + b"\x04" + secrets.token_bytes(64)
-    encoded = base64.b64encode(body).decode()
-    lines = [encoded[i : i + 64] for i in range(0, len(encoded), 64)]
-    return "\n".join(["-----BEGIN PRIVATE KEY-----", *lines, "-----END PRIVATE KEY-----", ""]).encode()
+    return pem("PRIVATE KEY", body + bytes.fromhex("a144034200") + b"\x04" + secrets.token_bytes(64))
+
+
+def dummy_p256_public_key() -> bytes:
+    """The public half in its usual file layout, which names the same algorithm and curve near its start."""
+    return pem("PUBLIC KEY", bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200") + b"\x04" + secrets.token_bytes(64))
 EMITTED = ["./fake.log", "./fake.log.gz (gzip)", "./fake.zip!child.log", "./fake.zip!grandchild.log"]
 
 
@@ -53,7 +61,8 @@ class CanaryTest(unittest.TestCase):
         self.h.put("CREDENTIAL", json.dumps(self.credential, indent=2).encode())
         self.h.put("BLOB", bytes(range(256)) * 4, end=b"")
         self.h.put("P256_KEY", dummy_p256_key())
-        self.h.declare(PROFILES, as_file=("DUMMY_PEM", "DUMMY_ESCAPED_PEM", "CREDENTIAL", "BLOB", "P256_KEY"))
+        self.h.put("P256_PUBLIC_KEY", dummy_p256_public_key())
+        self.h.declare(PROFILES, as_file=("DUMMY_PEM", "DUMMY_ESCAPED_PEM", "CREDENTIAL", "BLOB", "P256_KEY", "P256_PUBLIC_KEY"))
 
     def record(self) -> dict:
         return json.loads((self.h.work / "secrets.canary.json").read_text())
@@ -125,9 +134,9 @@ class CanaryTest(unittest.TestCase):
         self.assertEqual(fake.split("\\n")[0], "-----BEGIN PRIVATE KEY-----")
         self.assertNotEqual(fake.split("\\n")[1], real.split("\\n")[1])
 
-    def fake_p256_key(self) -> bytes:
+    def fake_p256_key(self, name: str = "P256_KEY") -> bytes:
         copied = self.h.out / "copied.pem"
-        r = self.h.run("canary", "sign-p256", "--file", "P256_KEY", "--", *self.h.child("--copy-file", "{P256_KEY}", str(copied)))
+        r = self.h.run("canary", "sign-p256", "--file", name, "--", *self.h.child("--copy-file", "{%s}" % name, str(copied)))
         self.assertEqual(r.exit_code, 0, r.stderr)
         return copied.read_bytes()
 
@@ -142,6 +151,11 @@ class CanaryTest(unittest.TestCase):
         self.assertTrue(scalar.startswith(FAKE_KEY_MARK))
         self.assertLess(int.from_bytes(scalar), P256_ORDER)
         self.assertNotEqual(fake, self.fake_p256_key())
+
+    def test_a_p256_public_key_gets_no_private_key_as_its_fake(self):
+        fake, real = self.fake_p256_key("P256_PUBLIC_KEY"), self.h.raw["P256_PUBLIC_KEY"][0]
+        self.assertEqual([len(line) for line in fake.split(b"\n")], [len(line) for line in real.split(b"\n")])
+        self.assertTrue(fake.startswith(b"-----BEGIN PUBLIC KEY-----\n"))
 
     @unittest.skipUnless(shutil.which("openssl"), "needs openssl to read the key")
     def test_the_fake_p256_key_is_read_as_one_by_openssl(self):

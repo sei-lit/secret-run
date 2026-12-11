@@ -22,7 +22,7 @@ from secret_run.scan import scan, stamps
 RECORD = "secrets.canary.json"
 _ARMOR = re.compile(r"(-----(?:BEGIN|END) [^\n-]*-----)")
 _LETTER_OR_DIGIT = re.compile(r"\\.|[A-Za-z0-9]", re.DOTALL)
-_P256_ALGORITHM = bytes.fromhex("06072a8648ce3d020106082a8648ce3d030107")
+_PKCS8_P256 = bytes.fromhex("020100301306072a8648ce3d020106082a8648ce3d030107")
 _FAKE_KEY_MARK = b"canary--"
 
 
@@ -55,7 +55,8 @@ def _fake_json(data):
 
 def _fake_text(text: str) -> str:
     parts = _ARMOR.split(text)
-    return "".join(part if i % 2 else _fake_p256_key(part) or _LETTER_OR_DIGIT.sub(_random_like, part) for i, part in enumerate(parts))
+    fakes = (part if i % 2 else _fake_p256_key(part) or _LETTER_OR_DIGIT.sub(_random_like, part) for i, part in enumerate(parts))
+    return "".join(fakes)
 
 
 def _fake_p256_key(body: str) -> str | None:
@@ -64,11 +65,11 @@ def _fake_p256_key(body: str) -> str | None:
         der = base64.b64decode("".join(body.split()), validate=True)
     except binascii.Error:
         return None
-    if _P256_ALGORITHM not in der[:32]:
+    if _PKCS8_P256 not in der[:32]:
         return None
     # Not all random: the mark tells the key apart as fake, and keeps the number below the order of the group.
     scalar = _FAKE_KEY_MARK + secrets.token_bytes(32 - len(_FAKE_KEY_MARK))
-    key = _der(0x30, _der(0x02, b"\x00") + _der(0x30, _P256_ALGORITHM) + _der(0x04, _der(0x30, _der(0x02, b"\x01") + _der(0x04, scalar))))
+    key = _der(0x30, _PKCS8_P256 + _der(0x04, _der(0x30, b"\x02\x01\x01" + _der(0x04, scalar))))
     encoded, width = base64.b64encode(key).decode(), len(body.split()[0])
     lines = [encoded[i : i + width] for i in range(0, len(encoded), width)]
     return body[: len(body) - len(body.lstrip())] + "\n".join(lines) + body[len(body.rstrip()) :]
