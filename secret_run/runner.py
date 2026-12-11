@@ -33,7 +33,8 @@ def fetch_secrets(decl: Declaration, profile: Profile) -> dict[str, bytes]:
     for name in profile.secrets:
         secret = decl.secrets[name]
         try:
-            values[name] = CommandSource(secret.source, decl.sources[secret.source]).fetch(secret.ref)
+            source = CommandSource(secret.source, decl.sources[secret.source])
+            values[name] = source.fetch(secret.ref, secret.binary, secret.decode)
         except FetchError as e:
             raise FetchError(f"secret {name}: {e}") from None
         if not forms(values[name]):
@@ -93,18 +94,24 @@ def execute(
     """Start the command, or the program for its first word, with each value in its environment or in a file."""
     run_dir = None
     try:
-        env_values, paths = {}, {}
+        env_values, paths, stdin = {}, {}, None
         for name, value in values.items():
-            if name in files or decl.secrets[name].as_file:
+            secret = decl.secrets[name]
+            if name in files or secret.as_file:
                 run_dir = run_dir or tempfiles.RunDir(base)
-                path = str(run_dir.write(name, value))
-                (paths if name in files else env_values)[name] = path
+                path = str(run_dir.write(name + secret.suffix, value))
+                if name in files:
+                    paths[name] = path
+                else:
+                    env_values[secret.env] = path
+            elif secret.stdin:
+                stdin = value
             elif b"\0" in value:
                 raise FetchError(f"secret {name} contains a NUL byte, which an environment variable cannot hold")
             else:
-                env_values[name] = os.fsdecode(value)
+                env_values[secret.env] = os.fsdecode(value)
         argv = [command[0], *(_fill_paths(arg, paths) for arg in command[1:])]
-        return start_and_wait(argv, build_env(parent_env, decl.passthrough, env_values), needles, program)
+        return start_and_wait(argv, build_env(parent_env, decl.passthrough, env_values), needles, program, stdin)
     finally:
         if run_dir:
             run_dir.remove()
@@ -117,7 +124,11 @@ def _fill_paths(arg: str, paths: Mapping[str, str]) -> str:
 
 
 def start_and_wait(
-    argv: Sequence[str], env: Mapping[str, str], needles: Mapping[str, list[bytes]], program: str | None = None
+    argv: Sequence[str],
+    env: Mapping[str, str],
+    needles: Mapping[str, list[bytes]],
+    program: str | None = None,
+    stdin: bytes | None = None,
 ) -> tuple[int, dict[str, set[str]]]:
     """The exit status, and the secrets redacted from stdout and stderr; with no secrets the command keeps the terminal."""
     pipe = subprocess.PIPE if needles else None
@@ -126,7 +137,15 @@ def start_and_wait(
     try:
         group = 0 if own_group else None
         # The checked file, not argv[0] looked up again: the caller's PATH could lead elsewhere by the time it starts.
-        child = subprocess.Popen(argv, executable=program, env=env, stdout=pipe, stderr=pipe, process_group=group)
+        child = subprocess.Popen(
+            argv,
+            executable=program,
+            env=env,
+            stdin=None if stdin is None else subprocess.PIPE,
+            stdout=pipe,
+            stderr=pipe,
+            process_group=group,
+        )
     except FileNotFoundError:
         sys.stderr.write(f"secret-run: {argv[0]}: command not found\n")
         return 127, {}
@@ -138,6 +157,8 @@ def start_and_wait(
     relays = [
         threading.Thread(target=_relay, args=(*streams[name], redactor), daemon=True) for name, redactor in redactors.items()
     ]
+    if stdin is not None:
+        relays.append(threading.Thread(target=_write_and_close, args=(child.stdin, stdin), daemon=True))
     for relay in relays:
         relay.start()
     with _forwarding_signals(child, own_group):
@@ -205,6 +226,15 @@ def _relay(stream: BinaryIO, fd: int, redactor: Redactor) -> None:
         pass  # Closing our end below gives the command the same broken pipe it would get without us.
     finally:
         stream.close()
+
+
+def _write_and_close(stream: BinaryIO, data: bytes) -> None:
+    # Not written before the relays start: with a command that reads it while it prints, or never, a full pipe blocks both.
+    with suppress(BrokenPipeError):
+        try:
+            stream.write(data)
+        finally:
+            stream.close()
 
 
 def _write_all(fd: int, data: bytes) -> None:

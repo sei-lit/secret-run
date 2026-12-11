@@ -130,6 +130,21 @@ ref = "example-vault/api/token"
 ref = "example-vault/signing/private-key"
 as_file = true                                       # the environment gets a path, not the value
 
+[secrets.UPLOAD_CREDENTIALS]
+ref = "example-vault/upload/credentials"
+as_file = true
+env = "TOOL_CREDENTIALS"                             # the variable, when not named after the secret
+suffix = ".json"                                     # added to the name of the file
+
+[secrets.KEYSTORE]
+ref = "example-vault/signing/keystore"
+as_file = true
+decode = "base64"                                    # the source prints it in base64
+
+[secrets.ARCHIVE_PASSWORD]
+ref = "example-vault/archive/password"
+stdin = true                                         # written to the command's standard input
+
 [profiles.none]                                      # no secrets: just the closed environment
 
 [profiles.deploy]
@@ -138,12 +153,17 @@ commands = ["example-deploy"]                        # the only commands that ma
 scan = ["./build", "~/.cache/example-tool"]          # relative to this file; ~ is your home
 
 [profiles.sign]
-secrets = ["SIGNING_KEY"]
+secrets = ["SIGNING_KEY", "KEYSTORE"]
 commands = ["example-signer"]
+
+[profiles.upload]
+secrets = ["UPLOAD_CREDENTIALS", "ARCHIVE_PASSWORD"]
+commands = ["example-uploader"]
 ```
 
 - Secrets are read each time `secret-run` starts, by running the source's `command` with
-  `{ref}` replaced. One trailing newline is removed from what it prints.
+  `{ref}` replaced. One trailing newline is removed from what it prints, unless the secret says
+  `binary = true` or `decode`.
 - The source command runs with `secret-run`'s own environment, so that it can sign in.
 - A secret with `as_file = true`, or named by `--file`, is written to a file that only you can
   read, under `$TMPDIR/secret-run-<uid>/`. The file is removed when the command ends. If
@@ -151,6 +171,23 @@ commands = ["example-signer"]
 - Unknown keys are mistakes, so that a misspelled key does not silently do nothing.
 - A secret cannot also be in `passthrough`.
 - `allow_short = true` lets a secret be shorter than 8 bytes (see above).
+- `env = "NAME"` puts the secret, or the path of its file, in the variable `NAME` instead of
+  one named after the secret. Output still says `[REDACTED:SECRET]` with the secret's own name,
+  and `--file` and `{SECRET}` use it too. Two secrets of a profile cannot be in the same
+  variable, and the variable cannot be in `passthrough`.
+- `suffix = ".json"` is added to the name of the file that holds the secret, with `as_file` or
+  `--file`, for tools that tell a file's format by its name. It cannot contain `/`.
+- `stdin = true` writes the value to the command's standard input and then closes it, instead of
+  putting it in a variable. The command then does not get the standard input of `secret-run`.
+  A profile can have one such secret. It cannot have `as_file`, `env` or `suffix`, or be named
+  by `--file`.
+- `binary = true` keeps all that the source prints, so a value that ends in a newline byte keeps
+  it. Use it with a source that prints the value's bytes and nothing after them.
+- `decode = "base64"` reads what the source prints as base64, leaving out line breaks and
+  spaces, and the decoded value is the secret: the command gets it, and it is what is redacted
+  and looked for, in all its forms. The base64 that the source printed is one of them, wrapped
+  or not. Text that is not base64 as `base64` writes it (standard alphabet, `=` padding) stops
+  the run with exit 2, without showing it. It cannot go with `binary`.
 - `check`, `canary` and `hook` cannot be profile names.
 
 ## Canary runs

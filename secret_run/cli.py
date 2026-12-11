@@ -51,6 +51,8 @@ def main(argv: list[str] | None = None) -> int:
         for name in files:
             if name not in profile.secrets:
                 raise UsageError(f"--file {name}: profile {profile_name!r} does not have the secret {name!r}")
+            if decl.secrets[name].stdin:
+                raise UsageError(f"--file {name}: the secret {name!r} goes to the command's standard input")
             if not any("{" + name + "}" in arg for arg in command[1:]):
                 raise UsageError(f"--file {name}: no argument of the command contains {{{name}}}")
         if is_canary:
