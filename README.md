@@ -44,8 +44,8 @@ each part are redacted:
   (`-----BEGIN ...-----`).
 - For a JSON object or array, its strings instead of its lines, at any depth and also inside a
   string that holds JSON. If some of them look made by a program (letters and digits alternate,
-  as in a token, a key or an id) or hold a PEM key, only those are parts; otherwise every string
-  of 8 bytes or more is. So the lines that a credential file shares with every other of its kind,
+  as in a token, a key or an id), only those are parts; otherwise every string of 8 bytes or more
+  is. So the lines that a credential file shares with every other of its kind,
   such as its type or the address of its service, are neither redacted nor reported. Numbers are
   not parts, and neither is a plain string, such as a name or an address, in a value that also
   holds a token.

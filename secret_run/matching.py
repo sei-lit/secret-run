@@ -150,7 +150,7 @@ def _encodings(value: bytes) -> list[bytes]:
     found = [value, urllib.parse.quote_from_bytes(value, safe="").encode(), value.hex().encode(), value.hex().upper().encode()]
     for encode in (base64.b64encode, base64.urlsafe_b64encode):
         found += [encode(value), encode(value).rstrip(b"=")]
-        # After k bytes of something else, as in the base64 of user:value: only the characters made of the value alone.
+        # Not the whole base64 after k other bytes, as of user:value: its first and last characters hold those bytes too.
         found += [encode(bytes(k) + value)[k and k + 1 : (k + len(value)) // 3 * 4] for k in range(3)]
     return found
 
@@ -165,7 +165,7 @@ def _fields(text: str) -> list[str] | None:
         return None
     strings = [string for string in _strings(data) if len(string.encode()) >= MIN_LENGTH]
     # Not every string when some look made by a program: the others (a kind, an address) are the same in other files.
-    made = [string for string in strings if _looks_made(string) or "-----BEGIN " in string]
+    made = [string for string in strings if _looks_made(string)]
     return made or strings
 
 

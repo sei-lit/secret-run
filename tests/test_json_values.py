@@ -41,7 +41,8 @@ class JsonValueTest(unittest.TestCase):
         self.token = "dmytok_" + secrets.token_hex(12)
         self.h.put("CONTACT", json.dumps(CONTACT).encode())
         self.h.put("CREDENTIAL", json.dumps(self.credential, indent=2).encode())
-        self.h.put("SETTINGS", json.dumps({"name": "dummy-settings", "config": json.dumps({"api_token": self.token})}).encode())
+        config = json.dumps({"endpoint": "https://settings.example.com/" + "dummy/" * 30, "api_token": self.token})
+        self.h.put("SETTINGS", json.dumps({"name": "dummy-settings", "client_id": "dmy-a1b2c3d4e5f6g7h8", "config": config}).encode())
         self.h.declare(PROFILES)
         (self.h.work / "build").mkdir()
 
@@ -93,7 +94,7 @@ class JsonValueTest(unittest.TestCase):
         r = self.h.run("credential", "--", *script(body), "CREDENTIAL")
         self.assertEqual((r.exit_code, REPORT.findall(r.stderr)), (0, []), r.stderr)
 
-    def test_a_string_in_json_kept_inside_a_string_is_redacted_on_its_own(self):
+    def test_a_token_in_json_kept_inside_a_string_that_does_not_look_made_is_redacted_on_its_own(self):
         r = self.run_script("settings", "SETTINGS", "print(json.loads(v['config'])['api_token'])")
         self.assertEqual(r.stdout, b"[REDACTED:SETTINGS]\n")
 

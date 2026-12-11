@@ -43,6 +43,8 @@ FORMS = {
     "hex-upper": lambda v: v.hex().upper().encode(),
     "utf16le": lambda v: v.decode("utf-8", "surrogateescape").encode("utf-16-le", "surrogatepass"),
     "base64-trimmed": lambda v: base64.b64encode(v.strip()),
+    "base64-unpadded": lambda v: base64.b64encode(v).rstrip(b"="),
+    "utf16be": lambda v: v.decode("utf-8", "surrogateescape").encode("utf-16-be", "surrogatepass"),
 }
 
 
