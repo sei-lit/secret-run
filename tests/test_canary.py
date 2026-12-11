@@ -1,8 +1,7 @@
 import json
 import unittest
 
-from secret_run.canary import fake_like
-from tests.harness import COMMANDS, Harness, dummy_credential, dummy_values
+from tests.harness import COMMANDS, Harness, dummy_credential
 
 PROFILES = f"""
 [profiles.none]
@@ -13,6 +12,10 @@ commands = {COMMANDS}
 
 [profiles.sign]
 secrets = ["DUMMY_PEM"]
+commands = {COMMANDS}
+
+[profiles.sign-escaped]
+secrets = ["DUMMY_ESCAPED_PEM"]
 commands = {COMMANDS}
 
 [profiles.publish]
@@ -28,7 +31,7 @@ class CanaryTest(unittest.TestCase):
         self.credential = dummy_credential()
         self.h.put("CREDENTIAL", json.dumps(self.credential, indent=2).encode())
         self.h.put("BLOB", bytes(range(256)) * 4, end=b"")
-        self.h.declare(PROFILES, as_file=("DUMMY_PEM", "CREDENTIAL", "BLOB"))
+        self.h.declare(PROFILES, as_file=("DUMMY_PEM", "DUMMY_ESCAPED_PEM", "CREDENTIAL", "BLOB"))
 
     def record(self) -> dict:
         return json.loads((self.h.work / "secrets.canary.json").read_text())
@@ -91,8 +94,11 @@ class CanaryTest(unittest.TestCase):
         self.assertEqual(self.h.source_calls(), [self.h.ref("DUMMY_PEM")])
 
     def test_a_key_stored_on_one_line_keeps_its_armor_and_line_lengths(self):
-        real = dummy_values()["DUMMY_ESCAPED_PEM"]
-        fake = fake_like(real.encode()).decode()
+        copied = self.h.out / "copied.pem"
+        child = self.h.child("--copy-file", "{DUMMY_ESCAPED_PEM}", str(copied))
+        r = self.h.run("canary", "sign-escaped", "--file", "DUMMY_ESCAPED_PEM", "--", *child)
+        self.assertEqual(r.exit_code, 0, r.stderr)
+        real, fake = self.h.values["DUMMY_ESCAPED_PEM"], copied.read_text()
         self.assertEqual([len(line) for line in fake.split("\\n")], [len(line) for line in real.split("\\n")])
         self.assertEqual(fake.split("\\n")[0], "-----BEGIN PRIVATE KEY-----")
         self.assertNotEqual(fake.split("\\n")[1], real.split("\\n")[1])
