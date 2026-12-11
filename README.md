@@ -47,8 +47,9 @@ each part are redacted:
   as in a token, a key or an id), only those are parts; otherwise every string of 8 bytes or more
   is. So the lines that a credential file shares with every other of its kind,
   such as its type or the address of its service, are neither redacted nor reported. Numbers are
-  not parts, and neither is a plain string, such as a name or an address, in a value that also
-  holds a token.
+  not parts, and neither is a string without that mix of letters and digits, such as a name, an
+  address or a passphrase of words, in a value that also holds a token or an id. Declare such a
+  string as a secret of its own to have it redacted.
 
 Forms are compared after leaving out spaces, tabs, line breaks and colons, and after undoing XML
 character references (`&amp;`, `&lt;`, `&#65;`) and backslash escapes (`\=`, `\:`, `\ `), in both
