@@ -29,7 +29,9 @@ While the command runs, `secret-run` relays its standard output and standard err
 each secret with `[REDACTED:NAME]`: the value itself; its base64, base64url, URL-encoded, hex,
 shell-quoted, JSON-escaped and backslash-escaped forms; the form with `\n` turned into newlines;
 and each line of a multi-line text value. A value cut in two between writes is still caught. With
-a profile that has no secrets, the output is not relayed at all.
+a profile that has no secrets, the output is not relayed at all. A value that a command computes
+from a secret, such as a token it signs with a key or a hash, is not a form of the secret and is
+neither redacted nor looked for.
 
 A value shorter than 8 bytes can be neither redacted nor told apart from other output, so
 `secret-run` stops before it starts the command and exits with 2. Do not declare a value that is
@@ -45,6 +47,11 @@ command's own exit code was, which it also prints. Files outside `scan`, symboli
 files of other `secret-run` runs are not looked at. Neither is a file that had changed in the
 second before the command started and has not changed since, such as one that the run before
 wrote. A `scan` folder that does not exist when the command ends is reported.
+
+Every folder in `scan` is walked after each run, even when nothing in it changed; only the files
+that changed are read. In one trial, walking a build cache of 300,000 files took 11 to 17 seconds
+on every run. List the folders that the command writes to, not shared caches. When runs that
+scan the same folder overlap, a value that one of them writes there is reported by each of them.
 
 A profile with secrets must list its `commands`. The command given to `secret-run` must be
 one of them, compared exactly as written (`example-deploy` does not match
@@ -214,6 +221,9 @@ What the hook does not cover, according to Claude Code's hooks documentation:
 | 86 | the command ran, and a secret was found in a file it wrote |
 | 2 | the command did not start: a mistake in the arguments or the declaration, or a secret could not be read; or a canary run could not write its record |
 | 126, 127 | the command could not be executed, or was not found |
+
+Many commands exit with 2 themselves. When `secret-run` exits with 2, it says why on standard
+error, in a line that starts with `secret-run:`.
 
 ## Install with Nix
 
