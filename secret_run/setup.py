@@ -10,19 +10,22 @@ import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
+import textwrap
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-from secret_run.hook import FILTER, REFUSE_SECONDS
+from secret_run.hook import FILTER
 
 HOOK = {"type": "command", "command": "secret-run", "args": ["hook"]}
 # A list, not one command: a hook from before lists were rewritten left it as it was, and no refusal comes in a home of its own.
 PROBE = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "true && true"}}
 EXIT_MISSING = 1
+WIDTH = 80
 
 
 class SetupError(Exception):
@@ -36,23 +39,17 @@ class Entry:
     value: object
     why: str
 
-    def __str__(self) -> str:
-        shown = "secret-run hook" if self.section == "hooks" else self.value
-        return f"{self.section}.{self.key}: {shown}\n      {self.why}"
+    @property
+    def shown(self) -> str:
+        return f"{self.key} hook" if self.section == "hooks" else f"{self.key} {self.value}"
 
 
 ENTRIES = (
-    Entry(
-        "hooks",
-        "PreToolUse",
-        {"hooks": [HOOK]},
-        "sends the output of Bash and Monitor commands through `secret-run redact`, also when they fail,"
-        f" and for {REFUSE_SECONDS // 60} minutes after a run with secrets refuses a call that it cannot rewrite",
-    ),
-    Entry("hooks", "PostToolUse", {"hooks": [HOOK]}, "replaces recorded secrets in each tool's result before Claude reads it"),
-    Entry("permissions", "allow", "Bash(set -o pipefail)", "the hook adds this to each Bash command it rewrites; without the rule, each asks first"),
-    Entry("permissions", "allow", f"Bash({FILTER})", "the hook adds this to each Bash command it rewrites, too"),
-    Entry("permissions", "deny", "Read(~/.local/state/secret-run/**)", "keeps Claude Code's Read tool away from the key of the index"),
+    Entry("hooks", "PreToolUse", {"hooks": [HOOK]}, "redacts Bash and Monitor output"),
+    Entry("hooks", "PostToolUse", {"hooks": [HOOK]}, "redacts each tool's result"),
+    Entry("permissions", "allow", "Bash(set -o pipefail)", "so rewritten Bash calls do not ask"),
+    Entry("permissions", "allow", f"Bash({FILTER})", "so rewritten Bash calls do not ask"),
+    Entry("permissions", "deny", "Read(~/.local/state/secret-run/**)", "keeps Read away from the index key"),
 )
 
 
@@ -66,10 +63,7 @@ def run(path: Path, write: bool, env: Mapping[str, str]) -> int:
         raise SetupError("setup --write adds permission rules to Claude Code, so it does not run from a Claude Code tool; run it in your own terminal")
     original, settings = _load(path)
     missing = [entry for entry in ENTRIES if not _has(settings, entry)]
-    if missing:
-        print(f"{path} {'gets' if write else 'lacks'}:\n" + "".join(f"  {entry}\n" for entry in missing), end="")
-    else:
-        print(f"{path} has every entry that the secret-run hook needs.")
+    backup = None
     if missing and write:
         for entry in missing:
             settings.setdefault(entry.section, {}).setdefault(entry.key, []).append(entry.value)
@@ -77,14 +71,56 @@ def run(path: Path, write: bool, env: Mapping[str, str]) -> int:
             backup = _save(path, original, settings)
         except OSError as e:
             raise SetupError(f"{path}: {e.strerror or e}") from e
-        print(f"Wrote {path}." + (f" The file as it was is {backup}." if backup else ""))
-    elif missing:
-        again = "" if path == user_settings(env) else f" --settings {shlex.quote(str(path))}"
-        print(f"Nothing was written. To add these, run in your own terminal: secret-run setup{again} --write")
     # After the write, not before: Claude Code may write the file while the hook is tried, and that change would be lost.
     problems = _problems(settings, env)
-    print("".join(f"Problem: {problem}\n" for problem in problems), end="")
+    again = "" if path == user_settings(env) else f" --settings {shlex.quote(str(path))}"
+    print(_report(path, missing, write, backup, problems, f"secret-run setup{again} --write", _style(env)))
     return EXIT_MISSING if problems or (missing and not write) else 0
+
+
+def _report(
+    path: Path,
+    missing: list[Entry],
+    write: bool,
+    backup: Path | None,
+    problems: list[tuple[str, str | None]],
+    command: str,
+    style: Callable[[str, str], str],
+) -> str:
+    """What setup did or would do: a count first, one short line for each entry, and the command to run next on its own."""
+    n, entries = len(missing), "entry" if len(missing) == 1 else "entries"
+    if not missing:
+        lines = [style(f"{_tilde(path)} has all {len(ENTRIES)} entries that the secret-run hook needs.", "1")]
+    elif write:
+        lines = [style(f"Added {n} {entries} to {_tilde(path)}{'' if backup else ' (a new file)'}:", "1"), ""]
+    else:
+        lines = [style(f"{n} of {len(ENTRIES)} entries {'is' if n == 1 else 'are'} missing in {_tilde(path)}:", "1"), ""]
+    width = max((len(entry.shown) for entry in missing), default=0)
+    lines += [f"  {entry.shown:<{width}}  {entry.why}" for entry in missing]
+    if missing and not write:
+        lines += ["", "Nothing was written. To add them, run in your own terminal:", "", "  " + style(command, "1")]
+    if backup:
+        lines += ["", f"The file as it was is {_tilde(backup)}."]
+    if problems:
+        lines += ["", style(f"{len(problems)} problem{'s' if len(problems) > 1 else ''}:", "1;33")]
+        for text, program in problems:
+            wrapped = textwrap.wrap(text, WIDTH, initial_indent="  ", subsequent_indent="  ", break_on_hyphens=False, break_long_words=False)
+            lines += ["", *wrapped]
+            lines += [f"    {program}"] if program else []
+    return "\n".join(lines)
+
+
+def _style(env: Mapping[str, str]) -> Callable[[str, str], str]:
+    """Wrap text in an SGR code, only on a terminal and without NO_COLOR."""
+    if env.get("NO_COLOR") or not sys.stdout.isatty():
+        return lambda text, code: text
+    return lambda text, code: f"\x1b[{code}m{text}\x1b[0m"
+
+
+def _tilde(path: Path) -> str:
+    with suppress(ValueError):
+        return f"~/{path.relative_to(Path.home())}"
+    return str(path)
 
 
 def _load(path: Path) -> tuple[bytes | None, dict]:
@@ -141,22 +177,24 @@ def _words(handler: object) -> list:
         return []
 
 
-def _problems(settings: dict, env: Mapping[str, str]) -> list[str]:
+def _problems(settings: dict, env: Mapping[str, str]) -> list[tuple[str, str | None]]:
     before, after = (_hooks(settings.get("hooks", {}).get(event, [])) for event in ("PreToolUse", "PostToolUse"))
     programs = {program for _, program in before + after} | (set() if before and after else {"secret-run"})
     problems = []
     # Only after a tool: the hook before one acts on Bash and Monitor alone, so a matcher there can be enough.
     if after and all(matcher != "*" for matcher, _ in after):
         matchers = ", ".join(sorted({repr(matcher) for matcher, _ in after}))
-        problems.append(f"the PostToolUse hook runs only for tools that match {matchers}; the README's runs for every tool")
+        problems.append((f"The PostToolUse hook runs only for tools that match {matchers}; the README's runs for every tool.", None))
     return problems + [problem for program in sorted(programs) if (problem := _program_problem(program, env))]
 
 
-def _program_problem(program: str, env: Mapping[str, str]) -> str | None:
-    """Why the secret-run that the hook starts cannot do its part, found by giving it an event before a Bash command."""
+def _program_problem(program: str, env: Mapping[str, str]) -> tuple[str, str | None] | None:
+    """Why the secret-run that the hook starts cannot do its part, and which one, found by giving it an event before a Bash command."""
     found = shutil.which(os.path.expanduser(program), path=env.get("PATH"))
+    if found is None and "/" not in program:
+        return f"The hook runs {program}, which is not on this PATH.", None
     if found is None:
-        return f"the hook runs {program}, which is not found{'' if '/' in program else ' on this PATH'}"
+        return "The hook runs a secret-run that is not there:", program
     # A HOME of its own: the hook notes there when it ran, and a run under Claude Code would take that for the real hook.
     with tempfile.TemporaryDirectory() as home:
         try:
@@ -164,11 +202,11 @@ def _program_problem(program: str, env: Mapping[str, str]) -> str | None:
                 [found, "hook"], input=json.dumps(PROBE).encode(), capture_output=True, env={**env, "HOME": home}, timeout=30
             )
         except (OSError, subprocess.SubprocessError) as e:
-            return f"the hook runs {found}, which did not run: {e}"
+            return f"The hook runs a secret-run that could not be started ({e}):", found
     if done.returncode != 0:
-        return f"the hook runs {found}, which exited with {done.returncode}; if it is an older secret-run, install it again"
+        return f"The hook runs a secret-run that exited with {done.returncode} when tried. If it is an older one, install it again:", found
     if b'"updatedInput"' not in done.stdout:
-        return f"the hook runs {found}, which does not rewrite a list of commands before it runs: it is older than this secret-run, so install it again"
+        return "The hook runs an older secret-run, which does not rewrite a list of commands. Install secret-run again:", found
     return None
 
 

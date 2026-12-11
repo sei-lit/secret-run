@@ -1,9 +1,12 @@
 """`secret-run setup`: brings a Claude Code settings file, in a temporary home, to what the README gives."""
 
 import json
+import os
+import pty
 import re
 import shlex
 import stat
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -20,6 +23,7 @@ grep -q '&&' || echo '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "up
 PRE = {"hooks": [{"type": "command", "command": "secret-run", "args": ["hook"]}]}
 RULES = ["Bash(set -o pipefail)", "Bash(secret-run redact)"]
 DENY = "Read(~/.local/state/secret-run/**)"
+OLDER = "The hook runs an older secret-run, which does not rewrite a list of commands. Install secret-run again:"
 
 
 def readme_settings() -> dict:
@@ -30,6 +34,16 @@ def readme_settings() -> dict:
         for key, value in json.loads(block).items():
             merged[key] = {**merged.get(key, {}), **value}
     return merged
+
+
+def flat(output: bytes) -> str:
+    """output with its lines joined by single spaces, so that a test does not depend on where a sentence wraps."""
+    return " ".join(output.decode().split())
+
+
+def named(program: Path) -> bytes:
+    """The line under a problem that names the secret-run it is about."""
+    return f"\n    {program}\n".encode()
 
 
 def hooks_of(settings: dict, event: str) -> list[dict]:
@@ -69,18 +83,19 @@ class SetupTest(unittest.TestCase):
     def test_without_settings_it_names_what_it_would_add_and_writes_nothing(self):
         r = self.setup()
         self.assertEqual(r.exit_code, 1, r.stderr)
-        for shown in ["hooks.PreToolUse: secret-run hook", "hooks.PostToolUse: secret-run hook", *RULES, DENY, "setup --write"]:
+        for shown in ["PreToolUse hook", "PostToolUse hook", *RULES, DENY, "\n  secret-run setup --write\n"]:
             self.assertIn(shown.encode(), r.stdout)
         self.assertFalse(self.settings.parent.exists())
 
     def test_write_gives_the_settings_of_the_readme_and_a_second_write_changes_nothing(self):
         r = self.setup("--write")
         self.assertEqual(r.exit_code, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith(b"Added 5 entries to ~/.claude/settings.json (a new file):\n"), r.stdout)
         self.assertEqual(self.read_settings(), readme_settings())
         written = self.settings.read_bytes()
         again = self.setup("--write")
         self.assertEqual(again.exit_code, 0, again.stdout + again.stderr)
-        self.assertIn(b"has every entry", again.stdout)
+        self.assertEqual(again.stdout, b"~/.claude/settings.json has all 5 entries that the secret-run hook needs.\n")
         self.assertEqual(self.settings.read_bytes(), written)
         self.assertEqual(self.backups(), [])
         self.assertEqual(self.setup().exit_code, 0)
@@ -109,7 +124,7 @@ class SetupTest(unittest.TestCase):
         [backup] = self.backups()
         self.assertEqual(backup.read_bytes(), original)
         self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o640)
-        self.assertIn(str(backup).encode(), r.stdout)
+        self.assertIn(f"~/{backup.relative_to(self.h.home)}".encode(), r.stdout)
         self.assertNotIn(b"dummy-value", r.stdout + r.stderr)
 
     def test_a_later_write_keeps_the_copy_of_an_earlier_one(self):
@@ -123,8 +138,8 @@ class SetupTest(unittest.TestCase):
         self.write_settings({"hooks": {"PostToolUse": [PRE]}})
         r = self.setup()
         self.assertEqual(r.exit_code, 1)
-        self.assertIn(b"hooks.PreToolUse", r.stdout)
-        self.assertNotIn(b"hooks.PostToolUse", r.stdout)
+        self.assertIn(b"PreToolUse hook", r.stdout)
+        self.assertNotIn(b"PostToolUse hook", r.stdout)
         self.assertEqual(self.setup("--write").exit_code, 0)
         self.assertEqual(self.read_settings(), readme_settings())
 
@@ -174,7 +189,9 @@ class SetupTest(unittest.TestCase):
 
     def test_an_empty_file_counts_as_no_settings(self):
         self.write_settings("")
-        self.assertEqual(self.setup("--write").exit_code, 0)
+        r = self.setup("--write")
+        self.assertEqual(r.exit_code, 0)
+        self.assertTrue(r.stdout.startswith(b"Added 5 entries to ~/.claude/settings.json:\n"), r.stdout)
         self.assertEqual(self.read_settings(), readme_settings())
 
     def test_an_older_secret_run_that_the_hook_would_start_is_named(self):
@@ -184,8 +201,9 @@ class SetupTest(unittest.TestCase):
                 self.install(script)
                 r = self.setup("--write")
                 self.assertEqual(r.exit_code, 1)
-                self.assertIn(f"the hook runs {self.program}, which does not rewrite a list of commands".encode(), r.stdout)
-                self.assertIn(b"install it again", r.stdout)
+                self.assertIn(b"\n\n1 problem:\n", r.stdout)
+                self.assertIn(OLDER, flat(r.stdout))
+                self.assertIn(named(self.program), r.stdout)
                 self.assertEqual(self.read_settings(), readme_settings())
                 self.assertEqual(self.setup().exit_code, 1)
 
@@ -195,29 +213,92 @@ class SetupTest(unittest.TestCase):
         self.write_settings({**readme_settings(), "hooks": {"PreToolUse": [{"hooks": [handler]}], "PostToolUse": [PRE]}})
         r = self.setup()
         self.assertEqual(r.exit_code, 1)
-        self.assertIn(f"the hook runs {old}, which does not rewrite".encode(), r.stdout)
-        self.assertNotIn(f"the hook runs {self.program}".encode(), r.stdout)
+        self.assertIn(OLDER, flat(r.stdout))
+        self.assertIn(named(old), r.stdout)
+        self.assertNotIn(named(self.program), r.stdout)
 
     def test_the_secret_run_on_the_path_is_tried_for_a_hook_that_is_to_be_added(self):
         elsewhere = self.install(NEW, self.h.root / "elsewhere")
         self.install(OLD)
         self.write_settings({"hooks": {"PostToolUse": [{"hooks": [{"type": "command", "command": f"{elsewhere} hook"}]}]}})
         r = self.setup()
-        self.assertIn(f"the hook runs {self.program}, which does not rewrite".encode(), r.stdout)
-        self.assertNotIn(f"the hook runs {elsewhere}".encode(), r.stdout)
+        self.assertIn(OLDER, flat(r.stdout))
+        self.assertIn(named(self.program), r.stdout)
+        self.assertNotIn(named(elsewhere), r.stdout)
 
     def test_a_secret_run_whose_hook_fails_is_named(self):
         self.install("#!/bin/sh\nexit 3\n")
-        self.assertIn(f"the hook runs {self.program}, which exited with 3".encode(), self.setup().stdout)
+        r = self.setup()
+        self.assertIn("The hook runs a secret-run that exited with 3 when tried.", flat(r.stdout))
+        self.assertIn(named(self.program), r.stdout)
 
     def test_a_secret_run_that_is_not_there_is_named(self):
         (self.bin / "secret-run").unlink()
-        self.assertIn(b"the hook runs secret-run, which is not found on this PATH", self.setup().stdout)
+        self.assertIn(b"\n  The hook runs secret-run, which is not on this PATH.\n", self.setup().stdout)
         gone = self.h.root / "gone" / "secret-run"
         self.write_settings({**readme_settings(), "hooks": {e: [{"hooks": [{"type": "command", "command": f"{gone} hook"}]}] for e in ("PreToolUse", "PostToolUse")}})
         r = self.setup()
         self.assertEqual(r.exit_code, 1)
-        self.assertIn(f"the hook runs {gone}, which is not found\n".encode(), r.stdout)
+        self.assertIn(b"The hook runs a secret-run that is not there:" + named(gone), r.stdout)
+
+    def test_the_count_comes_first_and_the_command_to_run_on_a_line_of_its_own(self):
+        self.write_settings({"hooks": {"PostToolUse": [PRE]}, "permissions": {"deny": [DENY]}})
+        r = self.setup()
+        self.assertEqual(
+            r.stdout.decode().splitlines(),
+            [
+                "3 of 5 entries are missing in ~/.claude/settings.json:",
+                "",
+                "  PreToolUse hook                redacts Bash and Monitor output",
+                "  allow Bash(set -o pipefail)    so rewritten Bash calls do not ask",
+                "  allow Bash(secret-run redact)  so rewritten Bash calls do not ask",
+                "",
+                "Nothing was written. To add them, run in your own terminal:",
+                "",
+                "  secret-run setup --write",
+            ],
+        )
+        self.assertIn(f"```text\n{r.stdout.decode()}```", (REPO / "README.md").read_text())
+        written = self.setup("--write").stdout.decode().splitlines()
+        self.assertEqual(written[:2], ["Added 3 entries to ~/.claude/settings.json:", ""])
+        self.assertRegex(written[-1], r"^The file as it was is ~/\.claude/settings\.json\.[0-9-]+\.bak\.$")
+
+    def test_each_line_fits_in_80_columns(self):
+        self.install(OLD)
+        for args in [(), ("--write",), ()]:
+            with self.subTest(args=args):
+                r = self.setup(*args)
+                self.assertTrue(r.stdout)
+                lines = [line for line in r.stdout.decode().splitlines() if str(self.program) not in line]
+                self.assertLessEqual(max(map(len, lines)), 80, r.stdout.decode())
+
+    def on_a_terminal(self, env: dict) -> bytes:
+        """What setup prints when its standard output is a terminal."""
+        parent, child = pty.openpty()
+        env = {"PATH": f"{self.bin}:{SYSTEM_PATH}", "HOME": str(self.h.home), "PYTHONPATH": str(REPO), **env}
+        with subprocess.Popen([sys.executable, "-m", "secret_run", "setup"], cwd=self.h.work, env=env, stdout=child) as proc:
+            os.close(child)
+            output = b""
+            # Linux ends the read with EIO, not an empty read, once the child's side is closed.
+            while chunk := self._read(parent):
+                output += chunk
+            proc.wait(timeout=60)
+        os.close(parent)
+        return output
+
+    @staticmethod
+    def _read(fd: int) -> bytes:
+        try:
+            return os.read(fd, 4096)
+        except OSError:
+            return b""
+
+    def test_colors_only_on_a_terminal_and_never_with_no_color(self):
+        self.assertIn(b"\x1b[1m", self.on_a_terminal({}))
+        plain = self.on_a_terminal({"NO_COLOR": "1"})
+        self.assertIn(b"secret-run setup --write", plain)
+        self.assertNotIn(b"\x1b[", plain)
+        self.assertNotIn(b"\x1b[", self.setup().stdout)
 
     def test_trying_the_hook_leaves_the_home_of_the_user_as_it_was(self):
         self.setup()
@@ -228,7 +309,7 @@ class SetupTest(unittest.TestCase):
         self.write_settings(narrow)
         r = self.setup()
         self.assertEqual(r.exit_code, 1)
-        self.assertIn(b"the PostToolUse hook runs only for tools that match 'Bash'", r.stdout)
+        self.assertIn("The PostToolUse hook runs only for tools that match 'Bash';", flat(r.stdout))
         narrow["hooks"]["PostToolUse"].append(PRE)
         self.write_settings(narrow)
         self.assertEqual(self.setup().exit_code, 0)

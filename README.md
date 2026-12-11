@@ -433,8 +433,24 @@ too, and a `Bash` call keeps its exit code. Standard error comes out with standa
 
 `secret-run setup` lists what your Claude Code user settings, `~/.claude/settings.json` (or
 `$CLAUDE_CONFIG_DIR/settings.json`), lack of the hooks and rules below, and what each is for. It
-writes nothing. `secret-run setup --write` adds what they lack, after it copies the file as it
-was to `settings.json.<date>-<time>.bak` beside it:
+writes nothing. For settings with only the `PostToolUse` hook and the deny rule, it prints:
+
+```text
+3 of 5 entries are missing in ~/.claude/settings.json:
+
+  PreToolUse hook                redacts Bash and Monitor output
+  allow Bash(set -o pipefail)    so rewritten Bash calls do not ask
+  allow Bash(secret-run redact)  so rewritten Bash calls do not ask
+
+Nothing was written. To add them, run in your own terminal:
+
+  secret-run setup --write
+```
+
+On a terminal, the first line and the command are in bold, unless `NO_COLOR` is set.
+
+`secret-run setup --write` adds what they lack, after it copies the file as it was to
+`settings.json.<date>-<time>.bak` beside it:
 
 - It adds entries and changes or removes none. A hook that runs `secret-run hook` in another
   form, such as `"command": "secret-run hook"`, a path to `secret-run` or `--no-refuse`, counts
@@ -450,11 +466,11 @@ Code runs the hooks of a project's shared `.claude/settings.json` for everyone w
 so put them there only when everyone has `secret-run`.
 
 It also starts the `secret-run` that the hooks name, in a home of its own, with an event before
-the `Bash` command `true && true`, and says when it is not found or does not rewrite it, as one
-older than this README does not. It exits with 0 when the file has every entry and that `secret-run` works,
-with 1 when something is missing or does not work, and with 2 when it cannot read the file. An
-older `secret-run` does not know `setup` and answers `put -- between the profile and the
-command`: install it again.
+the `Bash` command `true && true`, and lists a problem when it is not found or does not rewrite
+it, as one older than this README does not. It exits with 0 when the file has every entry and
+that `secret-run` works, with 1 when something is missing or does not work, and with 2 when it
+cannot read the file. An older `secret-run` does not know `setup` and answers `put -- between
+the profile and the command`: install it again.
 
 To do it by hand, add this to a Claude Code settings file, such as
 `~/.claude/settings.json`. With no `matcher`
