@@ -2,6 +2,7 @@
 
 import base64
 import io
+import itertools
 import secrets
 import unittest
 from unittest import mock
@@ -76,12 +77,14 @@ class NormalizedRelayTest(unittest.TestCase):
                     self.assertTrue(before.startswith(b"key:\n"))
                     self.assertLessEqual(len(normalize(before[len(b"key:\n") :])), 3)
 
-    def test_a_form_arriving_one_byte_at_a_time_leaves_at_most_three_bytes(self):
-        data = b"key:\n" + self.wrapped + b"\nend\n"
-        out = self.redact(self.value, *(data[i : i + 1] for i in range(len(data))))
-        before, marker, after = out.partition(b"[REDACTED:KEY]")
-        self.assertEqual((marker, after), (b"[REDACTED:KEY]", b"\nend\n"))
-        self.assertLessEqual(len(normalize(before[len(b"key:\n") :])), 3)
+    def test_a_form_arriving_a_few_bytes_at_a_time_leaves_at_most_three_bytes(self):
+        for form, size in itertools.product((self.wrapped, self.colons), (1, 2, 3)):
+            data = b"key:\n" + form + b"\nend\n"
+            with self.subTest(form=form[:20], size=size):
+                out = self.redact(self.value, *(data[i : i + size] for i in range(0, len(data), size)))
+                before, marker, after = out.partition(b"[REDACTED:KEY]")
+                self.assertEqual((marker, after), (b"[REDACTED:KEY]", b"\nend\n"))
+                self.assertLessEqual(len(normalize(before[len(b"key:\n") :])), 3)
 
     def test_a_line_or_prompt_whose_end_could_start_a_form_is_not_held_back(self):
         # The value starts with d, as does its hex (64...): a line ending in d is a one-byte start of both.

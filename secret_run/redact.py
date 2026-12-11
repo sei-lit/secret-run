@@ -40,10 +40,12 @@ class Redactor:
     def _start_of_a_needle(self, data: bytes) -> int:
         end = len(data) - unfinished(data)
         normalized = normalize(data[:end])
-        length = start_of_a_value(normalized, self._finder.needles)
-        if length == 0 or (length < HELD_PAST_A_SEPARATOR and end and data[end - 1] in SEPARATORS):
+        # Not this data alone: a form whose first bytes were let through before a break goes on in it.
+        length = start_of_a_value(self._released + normalized, self._finder.needles)
+        held = min(length, len(normalized))
+        if held == 0 or (length < HELD_PAST_A_SEPARATOR and data[end - 1] in SEPARATORS):
             return end
-        return start_of_last(data[:end], length)
+        return start_of_last(data[:end], held)
 
     def _replace(self, data: bytes, spans: list[Span]) -> bytes:
         self.found |= {name for _, _, name in spans}
