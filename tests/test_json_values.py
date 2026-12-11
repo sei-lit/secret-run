@@ -24,7 +24,6 @@ scan = ["./build"]
 secrets = ["SETTINGS"]
 commands = {COMMANDS}
 """
-# Personal details kept as one value, with no field that looks made by a program.
 CONTACT = {"firstName": "Dmy", "lastName": "Dummyfamily", "email": "dummy.reviewer@example.com", "phone": "+00 00 0000 0000"}
 REPORT = re.compile(rb"^secret-run: (\w+) was written to (.+)$", re.MULTILINE)
 
@@ -57,7 +56,7 @@ class JsonValueTest(unittest.TestCase):
         body += "print(json.dumps({'contactEmail': v['email'], 'contactPhone': v['phone']}))"
         r = self.run_script("contact", "CONTACT", body)
         redacted = "[REDACTED:CONTACT]"
-        # The first name is shorter than 8 bytes, so it is not looked for.
+        # Not the first name: it is shorter than 8 bytes.
         lines = [redacted, redacted, redacted, "Dmy", json.dumps({"contactEmail": redacted, "contactPhone": redacted})]
         self.assertEqual(r.stdout.decode().splitlines(), lines)
 
