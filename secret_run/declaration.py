@@ -12,6 +12,8 @@ VERSION = 1
 RESERVED_PROFILES = frozenset({"check", "canary", "hook"})
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+_FLAGS = ("as_file", "allow_short", "stdin", "binary")
+_SECRET_KEYS = {"ref", "source", "env", "suffix", "decode", *_FLAGS}
 
 
 class DeclarationError(Exception):
@@ -25,6 +27,11 @@ class Secret:
     source: str
     as_file: bool
     allow_short: bool
+    env: str
+    stdin: bool
+    suffix: str
+    binary: bool
+    decode: str | None
 
 
 @dataclass(frozen=True)
@@ -87,14 +94,29 @@ def _parse(path: Path, data: dict) -> Declaration:
         _env_name(name, where)
         if name in passthrough:
             raise DeclarationError(f"{where} is also in passthrough, so the parent's copy could reach any command")
-        _keys(table, where, {"ref", "source", "as_file", "allow_short"}, {"ref"})
+        _keys(table, where, _SECRET_KEYS, {"ref"})
         source = table.get("source", default_source)
         if source is None:
             raise DeclarationError(f"{where} has no source and there is no default_source")
         if source not in sources:
             raise DeclarationError(f"{where}.source {source!r} is not in [sources]")
-        as_file, allow_short = (_bool(table, key, where) for key in ("as_file", "allow_short"))
-        secrets[name] = Secret(name, _string(table["ref"], f"{where}.ref"), source, as_file, allow_short)
+        as_file, allow_short, stdin, binary = (_bool(table, key, where) for key in _FLAGS)
+        env = _string(table.get("env", name), f"{where}.env")
+        _env_name(env, f"{where}.env")
+        if env in passthrough:
+            raise DeclarationError(f"{where}.env {env!r} is also in passthrough, so the parent's copy could reach any command")
+        suffix = _string(table["suffix"], f"{where}.suffix") if "suffix" in table else ""
+        if "/" in suffix or "\0" in suffix:
+            raise DeclarationError(f"{where}.suffix must not contain / or a NUL byte")
+        if stdin and (as_file or "env" in table or suffix):
+            raise DeclarationError(f"{where}: stdin = true does not go with as_file, env or suffix")
+        decode = table.get("decode")
+        if decode not in (None, "base64"):
+            raise DeclarationError(f"{where}.decode must be \"base64\", not {decode!r}")
+        if decode and binary:
+            raise DeclarationError(f"{where}: decode keeps every byte of the decoded value, so binary does not apply")
+        ref = _string(table["ref"], f"{where}.ref")
+        secrets[name] = Secret(name, ref, source, as_file, allow_short, env, stdin, suffix, binary, decode)
 
     profiles = {}
     for name, table in _tables(data, "profiles"):
@@ -106,6 +128,12 @@ def _parse(path: Path, data: dict) -> Declaration:
         for secret in names:
             if secret not in secrets:
                 raise DeclarationError(f"{where}.secrets names {secret!r}, which is not in [secrets]")
+        if sum(secrets[secret].stdin for secret in names) > 1:
+            raise DeclarationError(f"{where} has more than one secret with stdin = true, but a command has one standard input")
+        variables = [secrets[secret].env for secret in names if not secrets[secret].stdin]
+        if len(set(variables)) < len(variables):
+            twice = next(variable for variable in variables if variables.count(variable) > 1)
+            raise DeclarationError(f"{where} has two secrets in the variable {twice}")
         scan = tuple(path.parent / Path(d).expanduser() for d in _strings(table.get("scan", []), f"{where}.scan"))
         commands = _strings(table.get("commands", []), f"{where}.commands")
         if names and not commands:
