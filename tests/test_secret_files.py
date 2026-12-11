@@ -62,13 +62,19 @@ class LeftoverFilesTest(unittest.TestCase):
         self.h = Harness(self)
         self.h.declare(PROFILES, as_file=KEYS)
 
-    def test_files_left_by_a_killed_run_are_removed_by_the_next_run(self):
-        # Trial a1: the wrapper is killed with SIGKILL, so it cannot remove its own files.
+    def test_the_files_of_a_run_killed_with_sigkill_are_removed(self):
+        # Trial a1: the wrapper is killed with SIGKILL, which it cannot catch.
         recorded = self.h.out / "path"
         r = self.h.run("sign", "--", *self.h.child("--record-env", "DUMMY_PEM", str(recorded), "--kill-parent"))
         self.assertEqual(r.exit_code, -signal.SIGKILL)
-        left = Path(recorded.read_text())
-        self.assertTrue(left.exists())
+        self.assertFalse(Path(recorded.read_text()).exists())
+
+    def test_files_that_no_run_holds_any_more_are_removed_by_the_next_run(self):
+        self.assertEqual(self.h.run("none", "--", "true").exit_code, 0)
+        left = self.h.tmp / f"secret-run-{os.getuid()}" / "run-left"
+        left.mkdir(mode=0o700)
+        (left / ".lock").touch()
+        (left / "DUMMY_PEM").write_text(self.h.values["DUMMY_PEM"])
         self.assertEqual(self.h.run("none", "--", "true").exit_code, 0)
         self.assertFalse(left.exists())
 

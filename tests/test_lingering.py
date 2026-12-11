@@ -17,6 +17,11 @@ secrets = ["DUMMY_TOKEN"]
 commands = ["{sys.executable}"]
 scan = ["."]
 passthrough = ["PYTHONPATH"]
+
+[profiles.killed]
+secrets = ["DUMMY_TOKEN", "DUMMY_PEM"]
+commands = ["{sys.executable}"]
+scan = ["."]
 """
 
 
@@ -104,6 +109,21 @@ class LingeringTest(unittest.TestCase):
         self.assertNotIn(b"stopped", second.stderr)
         first.communicate(timeout=30)
         self.assertEqual(first.returncode, 0)
+
+    def test_when_secret_run_is_killed_the_command_is_stopped_and_the_files_are_still_looked_at(self):
+        self.h.declare(PROFILES, as_file=("DUMMY_PEM",))
+        pid_file, log = self.h.out / "command.pid", self.h.work / "dev.log"
+        server = f"import os, time\nopen({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+        server += f"while True:\n    open({str(log)!r}, 'a').write(os.environ['DUMMY_TOKEN'] + '\\n')\n    time.sleep(0.2)\n"
+        run = self.h.start("killed", "--", sys.executable, "-c", server)
+        self.h.wait_for_file(log)
+        pid = int(pid_file.read_text())
+        self.addCleanup(lambda: running(pid, 0) and os.kill(pid, signal.SIGKILL))
+        run.kill()
+        _, stderr = run.communicate(timeout=30)
+        self.assertIn(b"dev.log", stderr)
+        self.assertFalse(running(pid))
+        self.assertEqual(list(self.h.tmp.glob("secret-run-*/run-*")), [])
 
     def test_linger_is_stop_or_keep(self):
         self.h.declare(f'[profiles.p]\nsecrets = ["DUMMY_TOKEN"]\ncommands = ["{sys.executable}"]\nlinger = "forever"\n')
