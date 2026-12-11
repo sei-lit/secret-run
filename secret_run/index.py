@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 
-from secret_run.redact import MIN_LENGTH, variants
+from secret_run.matching import MIN_LENGTH, forms, replace
 
 HEAD = MIN_LENGTH
 KEEP_SECONDS = 30 * 24 * 60 * 60
@@ -50,14 +50,14 @@ def record(values: Mapping[str, bytes]) -> None:
 
 
 def _forms(value: bytes) -> list[bytes]:
-    forms = []
-    for form in variants(value):
+    found = []
+    for form in forms(value):
         try:
             form.decode()
         except UnicodeDecodeError:
             continue  # A form that is not UTF-8 cannot appear as itself in the text of a tool's result.
-        forms.append(form)
-    return forms
+        found.append(form)
+    return found
 
 
 def _check(directory: Path) -> None:
@@ -123,17 +123,4 @@ class Index:
             for length, full, name in self._heads.get(_mac(self._key, data[start : start + HEAD]), ())
             if _mac(self._key, data[start : start + length]) == full
         ]
-        if not spans:
-            return text
-        merged: list[list] = []
-        for start, end, name in sorted(spans):
-            if merged and start < merged[-1][1]:
-                merged[-1][1] = max(merged[-1][1], end)
-            else:
-                merged.append([start, end, name])
-        out, done = [], 0
-        for start, end, name in merged:
-            out += [data[done:start], b"[REDACTED:%s]" % name.encode()]
-            done = end
-        out.append(data[done:])
-        return b"".join(out).decode("utf-8", "surrogatepass")
+        return replace(data, spans).decode("utf-8", "surrogatepass") if spans else text

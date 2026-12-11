@@ -12,6 +12,8 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import BinaryIO
 
+from secret_run.matching import Finder
+
 CHUNK = 1 << 20
 
 Stamps = dict[tuple[int, int], tuple[int, int, int]]
@@ -26,7 +28,7 @@ def scan(
     dirs: Iterable[Path], since: float, needles: Mapping[str, list[bytes]], skip: Path, unchanged: Stamps
 ) -> list[tuple[str, str]]:
     """(secret, file) for each secret found in a regular file under dirs that changed at or after since."""
-    found = []
+    found, finder = [], Finder(needles)
     for top in dirs:
         if not top.is_dir():
             sys.stderr.write(f"secret-run: {top} is not a folder, so nothing was looked at in it\n")
@@ -34,7 +36,7 @@ def scan(
         if unchanged.get((info.st_dev, info.st_ino)) == _stamp(info):
             continue
         try:
-            found += _search_file(path, needles)
+            found += _search_file(path, finder)
         except FileNotFoundError:
             continue
         except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as e:
@@ -64,30 +66,30 @@ def _stamp(info: os.stat_result) -> tuple[int, int, int]:
     return info.st_mtime_ns, info.st_ctime_ns, info.st_size
 
 
-def _search_file(path: str, needles: Mapping[str, list[bytes]]) -> list[tuple[str, str]]:
+def _search_file(path: str, finder: Finder) -> list[tuple[str, str]]:
     with open(path, "rb") as f:
         magic = f.read(4)
         f.seek(0)
         if magic.startswith(b"\x1f\x8b"):
             with gzip.GzipFile(fileobj=f) as g:
-                return [(secret, f"{path} (gzip)") for secret in _search(g, needles)]
+                return [(secret, f"{path} (gzip)") for secret in _search(g, finder)]
         if magic == b"PK\x03\x04":
             found = []
             with zipfile.ZipFile(f) as z:
                 for member in z.infolist():
                     with z.open(member) as m:
-                        found += [(secret, f"{path}!{member.filename}") for secret in _search(m, needles)]
+                        found += [(secret, f"{path}!{member.filename}") for secret in _search(m, finder)]
             return found
-        return [(secret, path) for secret in _search(f, needles)]
+        return [(secret, path) for secret in _search(f, finder)]
 
 
-def _search(stream: BinaryIO, needles: Mapping[str, list[bytes]]) -> list[str]:
-    overlap = max((len(form) for forms in needles.values() for form in forms), default=1) - 1
+def _search(stream: BinaryIO, finder: Finder) -> list[str]:
+    overlap = max(finder.longest - 1, 0)
     found, tail = set(), b""
     try:
         while chunk := stream.read(CHUNK):
             data = tail + chunk
-            found |= {name for name, forms in needles.items() if any(form in data for form in forms)}
+            found |= finder.names_in(data)
             tail = data[len(data) - overlap :] if overlap else b""
     except (OSError, EOFError, zlib.error):
         pass  # A file cut short, being written or broken, is searched as far as it can be read.

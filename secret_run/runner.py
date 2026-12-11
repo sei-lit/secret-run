@@ -16,7 +16,8 @@ from typing import BinaryIO
 from secret_run import index, tempfiles
 from secret_run.declaration import Declaration, Profile
 from secret_run.environment import build_env
-from secret_run.redact import MIN_LENGTH, Redactor, variants
+from secret_run.matching import MIN_LENGTH, forms
+from secret_run.redact import Redactor
 from secret_run.scan import scan, stamps
 from secret_run.source import CommandSource, FetchError
 
@@ -35,7 +36,7 @@ def fetch_secrets(decl: Declaration, profile: Profile) -> dict[str, bytes]:
             values[name] = CommandSource(secret.source, decl.sources[secret.source]).fetch(secret.ref)
         except FetchError as e:
             raise FetchError(f"secret {name}: {e}") from None
-        if not variants(values[name]):
+        if not forms(values[name]):
             if not secret.allow_short:
                 raise FetchError(
                     f"secret {name} is shorter than {MIN_LENGTH} bytes, so it could be neither redacted nor looked for;"
@@ -61,7 +62,7 @@ def run(
             index.record(values)
         except (OSError, index.StateError) as e:
             sys.stderr.write(f"secret-run: the hook will not find these secrets, as their index could not be written: {e}\n")
-    needles = {name: variants(value) for name, value in values.items()}
+    needles = {name: forms(value) for name, value in values.items()}
     started = scan_start()
     earlier = stamps(profile.scan, started, skip=base) if needles else {}
     exit_code, _ = execute(decl, command, parent_env, files, values, needles, base, program)

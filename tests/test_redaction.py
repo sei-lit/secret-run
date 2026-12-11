@@ -3,7 +3,8 @@ import signal
 import time
 import unittest
 
-from secret_run.redact import Redactor, variants
+from secret_run.matching import forms
+from secret_run.redact import Redactor
 from tests.harness import COMMANDS, Harness, leak_forms
 
 PROFILES = f"""
@@ -30,7 +31,7 @@ class RedactorTest(unittest.TestCase):
 
     def setUp(self):
         self.h = Harness(self)
-        self.needles = {name: variants(v.encode()) for name, v in self.h.values.items()}
+        self.needles = {name: forms(v.encode()) for name, v in self.h.values.items()}
 
     def redact(self, *chunks: bytes) -> bytes:
         redactor = Redactor(self.needles)
@@ -52,7 +53,7 @@ class RedactorTest(unittest.TestCase):
     def test_a_key_whose_last_line_is_short_stays_whole_wherever_it_is_cut(self):
         # A line is redacted on its own only from 16 bytes; a shorter last line must not be left over.
         key = "\n".join(["-----BEGIN PRIVATE KEY-----", "K" * 64, "tail=", "-----END PRIVATE KEY-----"])
-        self.needles = {"KEY": variants(key.encode())}
+        self.needles = {"KEY": forms(key.encode())}
         data = f"before {key} after\n".encode()
         for cut in range(1, len(data)):
             with self.subTest(cut=cut):
@@ -74,14 +75,14 @@ class RedactorTest(unittest.TestCase):
         self.assertEqual(held + redactor.flush(), b"x " + token[:5])
 
     def test_values_shorter_than_eight_bytes_are_not_matched(self):
-        self.assertEqual(variants(b"abc1234"), [])
+        self.assertEqual(forms(b"abc1234"), [])
 
     def test_a_long_value_does_not_slow_the_relay_down(self):
         # Design review: 20 MB of output took 10 s with a 1 MB value, and 0.14 s with a 2 KB one.
         output = secrets.token_bytes(2 << 20)
 
         def seconds(value: bytes) -> float:
-            redactor, started = Redactor({"VALUE": variants(value)}), time.perf_counter()
+            redactor, started = Redactor({"VALUE": forms(value)}), time.perf_counter()
             for i in range(0, len(output), 65536):
                 redactor.feed(output[i : i + 65536])
             redactor.flush()
