@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import re
 import secrets
@@ -20,6 +22,8 @@ from secret_run.scan import scan, stamps
 RECORD = "secrets.canary.json"
 _ARMOR = re.compile(r"(-----(?:BEGIN|END) [^\n-]*-----)")
 _LETTER_OR_DIGIT = re.compile(r"\\.|[A-Za-z0-9]", re.DOTALL)
+_P256_ALGORITHM = bytes.fromhex("06072a8648ce3d020106082a8648ce3d030107")
+FAKE_KEY_MARK = b"canary--"
 
 
 def fake_like(value: bytes) -> bytes:
@@ -51,7 +55,28 @@ def _fake_json(data):
 
 def _fake_text(text: str) -> str:
     parts = _ARMOR.split(text)
-    return "".join(part if i % 2 else _LETTER_OR_DIGIT.sub(_random_like, part) for i, part in enumerate(parts))
+    return "".join(part if i % 2 else _fake_p256_key(part) or _LETTER_OR_DIGIT.sub(_random_like, part) for i, part in enumerate(parts))
+
+
+def _fake_p256_key(body: str) -> str | None:
+    """For the body of a P-256 key in PKCS #8, the body of another such key that key parsers read, made for this run."""
+    try:
+        der = base64.b64decode("".join(body.split()), validate=True)
+    except binascii.Error:
+        return None
+    if _P256_ALGORITHM not in der[:32]:
+        return None
+    # Not all random: the mark tells the key apart as fake, and keeps the number below the order of the group.
+    scalar = FAKE_KEY_MARK + secrets.token_bytes(32 - len(FAKE_KEY_MARK))
+    key = _der(0x30, _der(0x02, b"\x00") + _der(0x30, _P256_ALGORITHM) + _der(0x04, _der(0x30, _der(0x02, b"\x01") + _der(0x04, scalar))))
+    encoded, width = base64.b64encode(key).decode(), len(body.split()[0])
+    lines = [encoded[i : i + width] for i in range(0, len(encoded), width)]
+    return body[: len(body) - len(body.lstrip())] + "\n".join(lines) + body[len(body.rstrip()) :]
+
+
+def _der(tag: int, content: bytes) -> bytes:
+    # Not the long form of the length: no part of the key is 128 bytes long.
+    return bytes([tag, len(content)]) + content
 
 
 def _random_like(match: re.Match) -> str:

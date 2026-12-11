@@ -134,6 +134,10 @@ secret-run canary deploy --look-in ~ -- example-deploy --dry-run
   and the length of each line. Letters and digits are replaced with random ones of the same kind,
   and other characters are kept. A value that is not text becomes random bytes of the same
   length.
+- A P-256 private key in PKCS #8 form becomes another P-256 key, which key parsers read, so a
+  command that reads its key goes on to write what it writes. It has no public key part, which
+  parsers compute, and its private number starts with the bytes `canary--`, so that it can be
+  told apart as fake.
 - It does not write the hook's index. Its exit code is the command's: a value found in a file is
   what a canary run is for, so it never exits with 86.
 - A command that checks the value, for example by checking the key's signature or signing in to a
