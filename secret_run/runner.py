@@ -51,6 +51,7 @@ def run(
     command: Sequence[str],
     parent_env: Mapping[str, str],
     files: Collection[str] = (),
+    program: str | None = None,
 ) -> int:
     base = tempfiles.base_dir()
     tempfiles.remove_abandoned(base)
@@ -63,7 +64,7 @@ def run(
     needles = {name: variants(value) for name, value in values.items()}
     started = scan_start()
     earlier = stamps(profile.scan, started, skip=base) if needles else {}
-    exit_code, _ = execute(decl, command, parent_env, files, values, needles, base)
+    exit_code, _ = execute(decl, command, parent_env, files, values, needles, base, program)
     found = scan(profile.scan, started, needles, skip=base, unchanged=earlier) if needles else []
     for secret, path in found:
         sys.stderr.write(f"secret-run: {secret} was written to {path}\n")
@@ -86,8 +87,9 @@ def execute(
     values: Mapping[str, bytes],
     needles: Mapping[str, list[bytes]],
     base: Path,
+    program: str | None = None,
 ) -> tuple[int, dict[str, set[str]]]:
-    """Start the command with each value in its environment or in a file, and return what start_and_wait returns."""
+    """Start the command, or the program for its first word, with each value in its environment or in a file."""
     run_dir = None
     try:
         env_values, paths = {}, {}
@@ -101,7 +103,7 @@ def execute(
             else:
                 env_values[name] = os.fsdecode(value)
         argv = [command[0], *(_fill_paths(arg, paths) for arg in command[1:])]
-        return start_and_wait(argv, build_env(parent_env, decl.passthrough, env_values), needles)
+        return start_and_wait(argv, build_env(parent_env, decl.passthrough, env_values), needles, program)
     finally:
         if run_dir:
             run_dir.remove()
@@ -114,14 +116,16 @@ def _fill_paths(arg: str, paths: Mapping[str, str]) -> str:
 
 
 def start_and_wait(
-    argv: Sequence[str], env: Mapping[str, str], needles: Mapping[str, list[bytes]]
+    argv: Sequence[str], env: Mapping[str, str], needles: Mapping[str, list[bytes]], program: str | None = None
 ) -> tuple[int, dict[str, set[str]]]:
     """The exit status, and the secrets redacted from stdout and stderr; with no secrets the command keeps the terminal."""
     pipe = subprocess.PIPE if needles else None
     # Not in a terminal's foreground: a command outside that group is stopped when it reads the terminal.
     own_group = not _in_the_foreground_of_a_terminal()
     try:
-        child = subprocess.Popen(argv, env=env, stdout=pipe, stderr=pipe, process_group=0 if own_group else None)
+        group = 0 if own_group else None
+        # The checked file, not argv[0] looked up again: the caller's PATH could lead elsewhere by the time it starts.
+        child = subprocess.Popen(argv, executable=program, env=env, stdout=pipe, stderr=pipe, process_group=group)
     except FileNotFoundError:
         sys.stderr.write(f"secret-run: {argv[0]}: command not found\n")
         return 127, {}
