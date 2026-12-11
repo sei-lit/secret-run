@@ -15,6 +15,9 @@ _BSD_INFO = struct.Struct("<12I16s32s5Ii2Q")
 _PID, _PPID, _UID, _COMM, _PGID, _START_SEC, _START_USEC = 3, 4, 5, 12, 15, 20, 21
 _STAT_PPID, _STAT_PGRP, _STAT_STARTTIME = 1, 2, 19
 _PROC_PIDTBSDINFO = 3
+_PROC_PIDLISTFDS, _FD_INFO, _PROX_FDTYPE_VNODE = 1, struct.Struct("<iI"), 1
+# struct vnode_fdinfowithpath: the flags it was opened with first, and the path after struct proc_fileinfo and vnode_info.
+_PROC_PIDFDVNODEPATHINFO, _VNODE_PATH_INFO_SIZE, _PATH_AT, _FWRITE = 2, 1200, 176, 0x2
 _CTL_KERN, _KERN_ARGMAX, _KERN_PROCARGS2 = 1, 8, 49
 _PR_SET_CHILD_SUBREAPER = 36
 
@@ -46,6 +49,26 @@ def held(pid: int) -> bytes:
         with suppress(OSError):
             parts.append(Path(f"/proc/{pid}/{name}").read_bytes())
     return b"\0".join(parts)
+
+
+def open_for_writing() -> set[str]:
+    """On macOS, the files that processes of yours have open for writing; elsewhere, none."""
+    if sys.platform != "darwin":
+        return set()
+    libc, found = _libc(), set()
+    info = ctypes.create_string_buffer(_VNODE_PATH_INFO_SIZE)
+    for proc in _darwin_processes():
+        size = libc.proc_pidinfo(proc.pid, _PROC_PIDLISTFDS, ctypes.c_uint64(0), None, 0)
+        fds = ctypes.create_string_buffer(max(size, 0) + 32 * _FD_INFO.size)
+        size = libc.proc_pidinfo(proc.pid, _PROC_PIDLISTFDS, ctypes.c_uint64(0), fds, len(fds))
+        for fd, kind in _FD_INFO.iter_unpack(fds.raw[: max(size, 0)]):
+            if kind != _PROX_FDTYPE_VNODE:
+                continue
+            if libc.proc_pidfdinfo(proc.pid, fd, _PROC_PIDFDVNODEPATHINFO, info, _VNODE_PATH_INFO_SIZE) != _VNODE_PATH_INFO_SIZE:
+                continue
+            if struct.unpack_from("<I", info.raw)[0] & _FWRITE:
+                found.add(os.fsdecode(info.raw[_PATH_AT:].split(b"\0", 1)[0]))
+    return found
 
 
 def adopt_orphans() -> None:
