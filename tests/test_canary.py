@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import unittest
 
-from secret_run.canary import FAKE_KEY_MARK
 from tests.harness import COMMANDS, Harness, dummy_credential
 
 PROFILES = f"""
@@ -31,6 +30,7 @@ commands = {COMMANDS}
 secrets = ["P256_KEY"]
 commands = {COMMANDS}
 """
+FAKE_KEY_MARK = b"canary--"
 P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 # PKCS #8 of a P-256 private key, up to the private number: version, algorithm and curve, and the key's own header.
 P256_HEAD = bytes.fromhex("3041020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420")

@@ -23,7 +23,7 @@ RECORD = "secrets.canary.json"
 _ARMOR = re.compile(r"(-----(?:BEGIN|END) [^\n-]*-----)")
 _LETTER_OR_DIGIT = re.compile(r"\\.|[A-Za-z0-9]", re.DOTALL)
 _P256_ALGORITHM = bytes.fromhex("06072a8648ce3d020106082a8648ce3d030107")
-FAKE_KEY_MARK = b"canary--"
+_FAKE_KEY_MARK = b"canary--"
 
 
 def fake_like(value: bytes) -> bytes:
@@ -67,7 +67,7 @@ def _fake_p256_key(body: str) -> str | None:
     if _P256_ALGORITHM not in der[:32]:
         return None
     # Not all random: the mark tells the key apart as fake, and keeps the number below the order of the group.
-    scalar = FAKE_KEY_MARK + secrets.token_bytes(32 - len(FAKE_KEY_MARK))
+    scalar = _FAKE_KEY_MARK + secrets.token_bytes(32 - len(_FAKE_KEY_MARK))
     key = _der(0x30, _der(0x02, b"\x00") + _der(0x30, _P256_ALGORITHM) + _der(0x04, _der(0x30, _der(0x02, b"\x01") + _der(0x04, scalar))))
     encoded, width = base64.b64encode(key).decode(), len(body.split()[0])
     lines = [encoded[i : i + width] for i in range(0, len(encoded), width)]
