@@ -98,12 +98,32 @@ listed command from running other programs.
   `/usr/local/bin/example-deploy`), and runs whatever program the `PATH` that the command gets
   finds first, which the caller sets. Write a path to pin the program.
 
-`secret-run` waits for the command and, unless a terminal has `secret-run` in the
-foreground, for every process the command left running in its process group, for up to 5
-seconds, before it looks at the files. While the command runs, SIGINT, SIGTERM, SIGHUP and
-SIGQUIT do not stop `secret-run`. It passes them on to the command's process group; in a
-terminal's foreground, where the terminal already sends its own signals to the command, it
-passes on only SIGTERM. Then it removes its files and looks at the files as usual.
+When the command ends, `secret-run` waits up to 5 seconds for what the command left running: every
+process in its process group, unless a terminal has `secret-run` in the foreground, and every
+process of yours that the command started elsewhere, such as a daemon in a new session, whose
+arguments or environment hold a form of a secret. It then stops what is still running (SIGTERM,
+and SIGKILL 2 seconds later), says which processes it stopped, and only then looks at the files.
+So a daemon does not keep a secret after the run, where a later command without secrets could ask
+it for the value or read it with `ps`. With `linger = "keep"` in a profile, `secret-run` leaves
+them running and says which ones still run; files they write after that are not looked at. With a
+profile that has no secrets, `secret-run` does not wait.
+
+- A process outside the group counts as started by the command when it holds a form of a secret
+  and either has no parent left but the first process of the system (pid 1) and started after the
+  command, or, on Linux, was left to `secret-run`, which takes in what the command's processes
+  leave behind. The command of another run, whose parent is its own `secret-run`, is not stopped,
+  and neither is a command that started this run. A daemon that another run of the same secrets
+  starts while this one runs can be.
+- A process that got a secret through a socket, a pipe or a file, and not in its environment or
+  arguments, shows nothing that can be found.
+- macOS does not show the environment of its own programs, such as those in `/bin`, so such a
+  program in a new session is not found; `ps` cannot show it either.
+- Processes outside the group are looked for on macOS and Linux only.
+
+While the command runs, SIGINT, SIGTERM, SIGHUP and SIGQUIT do not stop `secret-run`. It passes
+them on to the command's process group; in a terminal's foreground, where the terminal already
+sends its own signals to the command, it passes on only SIGTERM. Then it removes its files and
+looks at the files as usual.
 
 `secret-run check` reads the declaration and reports mistakes without reading any secret. It
 also warns about a `scan` folder that does not exist, about an entry in `commands` written as a
@@ -201,6 +221,8 @@ expected = ["build/*.zip"]                           # where the value belongs: 
 - A profile's `passthrough` adds parent variables for its own commands to those of the
   declaration's `passthrough`. `check` looks for each command on the `PATH` that the profile
   passes. The variable of a secret cannot be in it.
+- A profile's `linger = "keep"` leaves running what its commands leave behind (see above),
+  instead of the default `"stop"`.
 - A profile's `expected` lists files where a secret is right to be, such as a package that the
   command builds to hold it, relative to the folder of the declaration. `*` matches within a
   folder and `**` across folders. A secret found in such a file is reported as being where the

@@ -6,6 +6,7 @@ import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal, get_args
 
 FILE_NAME = "secrets.toml"
 VERSION = 1
@@ -14,6 +15,7 @@ _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _FLAGS = ("as_file", "allow_short", "stdin", "binary")
 _SECRET_KEYS = {"ref", "source", "env", "suffix", "decode", *_FLAGS}
+Linger = Literal["stop", "keep"]
 
 
 class DeclarationError(Exception):
@@ -42,6 +44,7 @@ class Profile:
     commands: tuple[str, ...]
     passthrough: tuple[str, ...]
     expected: tuple[Path, ...]
+    linger: Linger
 
 
 @dataclass(frozen=True)
@@ -125,7 +128,7 @@ def _parse(path: Path, data: dict) -> Declaration:
         where = f"profiles.{name}"
         if not _PROFILE_NAME.fullmatch(name) or name in RESERVED_PROFILES:
             raise DeclarationError(f"{where}: {name!r} cannot be a profile name")
-        _keys(table, where, {"secrets", "scan", "commands", "passthrough", "expected"}, set())
+        _keys(table, where, {"secrets", "scan", "commands", "passthrough", "expected", "linger"}, set())
         names = _strings(table.get("secrets", []), f"{where}.secrets")
         for secret in names:
             if secret not in secrets:
@@ -146,7 +149,10 @@ def _parse(path: Path, data: dict) -> Declaration:
             if variable in secrets or variable in {secret.env for secret in secrets.values()}:
                 raise DeclarationError(f"{where}.passthrough has {variable}, the variable of a secret, which the parent could also have")
         expected = tuple(path.parent / Path(p).expanduser() for p in _strings(table.get("expected", []), f"{where}.expected"))
-        profiles[name] = Profile(name, names, scan, commands, (*passthrough, *more), expected)
+        linger = table.get("linger", "stop")
+        if linger not in get_args(Linger):
+            raise DeclarationError(f"{where}.linger must be \"stop\" or \"keep\", not {linger!r}")
+        profiles[name] = Profile(name, names, scan, commands, (*passthrough, *more), expected, linger)
 
     return Declaration(path, passthrough, sources, secrets, profiles)
 

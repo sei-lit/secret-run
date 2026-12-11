@@ -16,6 +16,9 @@
 --background-write SECONDS PATH
                       leave a process running, with no stdout or stderr, that writes the value of
                       $DUMMY_TOKEN to PATH after SECONDS
+--daemon-write SECONDS PATH LINGER PID_FILE
+                      leave a process running in a new session, as a daemon, that writes its pid to
+                      PID_FILE, the value of $DUMMY_TOKEN to PATH after SECONDS, and then runs LINGER more
 --sleep SECONDS       sleep before exiting
 --exit N              exit with status N
 """
@@ -46,6 +49,7 @@ parser.add_argument("--kill-parent", action="store_true")
 parser.add_argument("--mkfifo")
 parser.add_argument("--write-bytes", nargs=2)
 parser.add_argument("--background-write", nargs=2)
+parser.add_argument("--daemon-write", nargs=4)
 parser.add_argument("--sleep", type=float, default=0)
 parser.add_argument("--exit", type=int, default=0)
 args = parser.parse_args()
@@ -139,6 +143,16 @@ if args.background_write:
     seconds, path = args.background_write
     writer = f"import os, time; time.sleep({float(seconds)}); open({path!r}, 'w').write(os.environ['DUMMY_TOKEN'])"
     subprocess.Popen([sys.executable, "-c", writer], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+if args.daemon_write:
+    seconds, path, linger, pid_file = args.daemon_write
+    daemon = "import os, sys, time\nopen(sys.argv[1], 'w').write(str(os.getpid()))\ntime.sleep(float(sys.argv[2]))\n"
+    daemon += "open(sys.argv[3], 'a').write(os.environ['DUMMY_TOKEN'])\ntime.sleep(float(sys.argv[4]))\n"
+    quiet = subprocess.DEVNULL
+    subprocess.Popen(
+        [sys.executable, "-c", daemon, pid_file, seconds, path, linger], stdin=quiet, stdout=quiet, stderr=quiet, start_new_session=True
+    )
+    while not os.path.exists(pid_file):
+        time.sleep(0.05)
 if args.kill_parent:
     os.kill(os.getppid(), signal.SIGKILL)
     time.sleep(0.5)

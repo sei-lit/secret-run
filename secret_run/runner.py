@@ -14,10 +14,10 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO
 
-from secret_run import index, tempfiles
-from secret_run.declaration import Declaration, Profile
+from secret_run import index, processes, tempfiles
+from secret_run.declaration import Declaration, Linger, Profile
 from secret_run.environment import build_env
-from secret_run.matching import MIN_LENGTH, forms
+from secret_run.matching import MIN_LENGTH, Finder, forms, normalize
 from secret_run.redact import Redactor
 from secret_run.scan import scan, stamps
 from secret_run.source import CommandSource, FetchError
@@ -25,6 +25,7 @@ from secret_run.source import CommandSource, FetchError
 EXIT_FOUND = 86
 # How long to wait, after the command has ended, for what it started in the background.
 GRACE_SECONDS = 5
+STOP_SECONDS = 2
 FORWARDED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 
 
@@ -117,7 +118,8 @@ def execute(
             else:
                 env_values[secret.env] = os.fsdecode(value)
         argv = [command[0], *(_fill_paths(arg, paths) for arg in command[1:])]
-        return start_and_wait(argv, build_env(parent_env, profile.passthrough, env_values), needles, program, stdin)
+        env = build_env(parent_env, profile.passthrough, env_values)
+        return start_and_wait(argv, env, needles, program, stdin, profile.linger)
     finally:
         if run_dir:
             run_dir.remove()
@@ -135,11 +137,15 @@ def start_and_wait(
     needles: Mapping[str, list[bytes]],
     program: str | None = None,
     stdin: bytes | None = None,
+    linger: Linger = "stop",
 ) -> tuple[int, dict[str, set[str]]]:
     """The exit status, and the secrets redacted from stdout and stderr; with no secrets the command keeps the terminal."""
     pipe = subprocess.PIPE if needles else None
     # Not in a terminal's foreground: a command outside that group is stopped when it reads the terminal.
     own_group = not _in_the_foreground_of_a_terminal()
+    if needles:
+        processes.adopt_orphans()
+    started = time.time()
     try:
         group = 0 if own_group else None
         # The checked file, not argv[0] looked up again: the caller's PATH could lead elsewhere by the time it starts.
@@ -169,15 +175,79 @@ def start_and_wait(
         relay.start()
     with _forwarding_signals(child, own_group):
         returncode = child.wait()
-        deadline = time.monotonic() + GRACE_SECONDS
-        if own_group and not _group_ended(child.pid, deadline):
-            sys.stderr.write(
-                f"secret-run: what {argv[0]} started was still running {GRACE_SECONDS} s after it ended;"
-                " files written after this are not looked at\n"
-            )
+        # Not without secrets: nothing is looked for afterwards, and nothing holds a value.
+        if needles:
+            _end_what_it_left(argv[0], child.pid if own_group else None, Finder(needles), started, linger)
     for relay in relays:
-        relay.join(max(deadline - time.monotonic(), 0))
+        relay.join(STOP_SECONDS)
     return exit_status(returncode), {name: redactor.found for name, redactor in redactors.items()}
+
+
+def _end_what_it_left(command: str, pgid: int | None, finder: Finder, since: float, linger: Linger) -> None:
+    """Wait for what the command left running, then stop it unless the profile keeps it."""
+    deadline = time.monotonic() + GRACE_SECONDS
+    while (left := _left_running(pgid, finder, since)) is not None and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if left is None:
+        return
+    found = ", ".join(f"{p.name} (pid {p.pid}{', holding ' + ', '.join(sorted(n)) if n else ''})" for p, n in left.items())
+    found = found or "what it started"
+    if linger == "keep":
+        sys.stderr.write(
+            f"secret-run: {found} still running {GRACE_SECONDS} s after {command} ended, which the profile allows;"
+            " files written after this are not looked at\n"
+        )
+        return
+    for signum in (signal.SIGTERM, signal.SIGKILL):
+        _signal(pgid, left, signum)
+        stop_by = time.monotonic() + STOP_SECONDS
+        while (left := _left_running(pgid, finder, since)) is not None and time.monotonic() < stop_by:
+            time.sleep(0.05)
+        if left is None:
+            break
+    sys.stderr.write(f"secret-run: stopped {found}, still running {GRACE_SECONDS} s after {command} ended\n")
+
+
+def _left_running(pgid: int | None, finder: Finder, since: float) -> dict[processes.Process, set[str]] | None:
+    """What is left of the command's process group, and what it started elsewhere that holds a value; None if nothing."""
+    _reap()
+    me = os.getpid()
+    holding = {}
+    for proc in processes.running():
+        # Not every process that holds a value: another run of the same secrets has its own, which it waits for.
+        if proc.pid != me and (proc.pgid == pgid or proc.ppid == me or (proc.ppid == 1 and proc.started >= since - 1)):
+            data = processes.held(proc.pid)
+            holding[proc] = finder.names_in(data, normalize(data))
+    left = {proc: names for proc, names in holding.items() if names or proc.pgid == pgid}
+    if pgid is not None and not left and _group_alive(pgid):
+        return {}
+    return left or None
+
+
+def _signal(pgid: int | None, left: Mapping[processes.Process, set[str]], signum: int) -> None:
+    targets = [(os.killpg, pgid)] if pgid is not None else []
+    for proc in left:
+        targets.append((os.kill, proc.pid))
+    for send, pid in targets:
+        with suppress(ProcessLookupError, PermissionError):
+            send(pid, signum)
+
+
+def _reap() -> None:
+    # Not left to init: on Linux what the command leaves behind is adopted by this process, and must not stay a zombie.
+    with suppress(ChildProcessError):
+        while os.waitpid(-1, os.WNOHANG)[0] > 0:
+            pass
+
+
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
 
 
 def _in_the_foreground_of_a_terminal() -> bool:
@@ -209,18 +279,6 @@ def _forwarding_signals(child: subprocess.Popen, own_group: bool) -> Iterator[No
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
-
-
-def _group_ended(pgid: int, deadline: float) -> bool:
-    while time.monotonic() < deadline:
-        try:
-            os.killpg(pgid, 0)
-        except ProcessLookupError:
-            return True
-        except PermissionError:
-            pass
-        time.sleep(0.05)
-    return False
 
 
 def _relay(stream: BinaryIO, fd: int, redactor: Redactor) -> None:
