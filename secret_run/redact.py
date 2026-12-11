@@ -29,7 +29,8 @@ class Redactor:
                 cut = start
         self._held = data[cut:]
         released = self._released + normalize(data[:cut])
-        self._released = released[max(len(released) - self._finder.longest, 0) :]
+        # Not the longest form: searching that much again on every chunk made the relay 8 times slower with a 1 MB value.
+        self._released = released[max(len(released) - HELD_PAST_A_SEPARATOR + 1, 0) :]
         return self._replace(data[:cut], [span for span in spans if span[1] <= cut])
 
     def flush(self) -> bytes:
