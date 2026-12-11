@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from secret_run import homes, index, processes, tempfiles
-from secret_run.declaration import Declaration, Linger, Profile
+from secret_run.declaration import Declaration, DeclarationError, Linger, Profile
 from secret_run.environment import build_env
 from secret_run.matching import MIN_LENGTH, Finder, forms, normalize
 from secret_run.redact import Redactor
@@ -23,6 +23,7 @@ from secret_run.scan import scan, stamps
 from secret_run.source import CommandSource, FetchError
 
 EXIT_FOUND = 86
+HOOK_SECONDS = 10 * 60
 # How long to wait, after the command has ended, for what it started in the background.
 GRACE_SECONDS = 5
 STOP_SECONDS = 2
@@ -59,6 +60,8 @@ def run(
 ) -> int:
     base = tempfiles.base_dir()
     tempfiles.remove_abandoned(base)
+    if profile.secrets and "CLAUDECODE" in parent_env:
+        _check_hook(decl)
     home = homes.Home(decl, profile) if profile.own_home else None
     values = fetch_secrets(decl, profile)
     if values:
@@ -103,6 +106,19 @@ def run(
     finally:
         if guard:
             guard.done()
+
+
+def _check_hook(decl: Declaration) -> None:
+    heard = index.last_heard()
+    if heard is not None and time.time() - heard < HOOK_SECONDS:
+        return
+    missing = (
+        "Claude Code runs this, but `secret-run hook` has not run before a tool in the last 10 minutes,"
+        " so output of a failed call or a Monitor is not redacted (see the README)"
+    )
+    if decl.require_hook:
+        raise DeclarationError(f"{missing}; the declaration requires it")
+    sys.stderr.write(f"secret-run: warning: {missing}\n")
 
 
 class _Guard:

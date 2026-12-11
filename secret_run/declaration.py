@@ -56,6 +56,7 @@ class Declaration:
     sources: dict[str, tuple[str, ...]]
     secrets: dict[str, Secret]
     profiles: dict[str, Profile]
+    require_hook: bool
 
 
 def find(start: Path) -> Path:
@@ -76,7 +77,8 @@ def load(path: Path) -> Declaration:
 
 
 def _parse(path: Path, data: dict) -> Declaration:
-    _keys(data, "the top level", {"version", "passthrough", "default_source", "sources", "secrets", "profiles"}, {"version"})
+    top = {"version", "passthrough", "default_source", "sources", "secrets", "profiles", "require_hook"}
+    _keys(data, "the top level", top, {"version"})
     version = data["version"]
     if type(version) is not int or version != VERSION:
         raise DeclarationError(f"version {version!r} is not supported (this secret-run reads version {VERSION})")
@@ -166,7 +168,7 @@ def _parse(path: Path, data: dict) -> Declaration:
             raise DeclarationError(f"{where}.linger must be \"stop\" or \"keep\", not {linger!r}")
         profiles[name] = Profile(name, names, scan, commands, (*passthrough, *more), expected, linger, own_home)
 
-    return Declaration(path, passthrough, sources, secrets, profiles)
+    return Declaration(path, passthrough, sources, secrets, profiles, _bool(data, "require_hook", "the top level"))
 
 
 def _keys(table: dict, where: str, allowed: set[str], required: set[str]) -> None:
