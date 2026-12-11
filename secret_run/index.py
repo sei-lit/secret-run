@@ -19,6 +19,7 @@ from secret_run.matching import MIN_LENGTH, Span, View, forms, merged, needles, 
 HEAD = MIN_LENGTH
 KEEP_SECONDS = 30 * 24 * 60 * 60
 KEY = "key"
+HEARD = "hook-heard"
 PROFILES, PROFILE_HOME = "profiles", "home"
 SUFFIX = ".index.json"
 
@@ -53,6 +54,21 @@ def record(values: Mapping[str, bytes]) -> None:
             info = path.lstat()
             if path.name != KEY and stat.S_ISREG(info.st_mode) and info.st_mtime < expired:
                 path.unlink()
+
+
+def heard() -> None:
+    """Note that the hook has just run, which a run under Claude Code checks for."""
+    directory = state_dir()
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _check(directory)
+    (directory / HEARD).touch()
+
+
+def last_heard() -> float | None:
+    try:
+        return (state_dir() / HEARD).stat().st_mtime
+    except FileNotFoundError:
+        return None
 
 
 def _forms(value: bytes) -> list[bytes]:

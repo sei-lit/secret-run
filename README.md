@@ -217,6 +217,8 @@ own_home = true                                      # a HOME and TMPDIR of its 
   when `secret-run` is killed (see above). If that fails too, the next run removes it.
 - Unknown keys are mistakes, so that a misspelled key does not silently do nothing.
 - A secret cannot also be in `passthrough`.
+- `require_hook = true` at the top level stops a run with secrets that Claude Code starts, when
+  the hook has not run in the last 10 minutes (see [Claude Code hook](#claude-code-hook)).
 - `allow_short = true` lets a secret be shorter than 8 bytes (see above).
 - `env = "NAME"` puts the secret, or the path of its file, in the variable `NAME` instead of
   one named after the secret. Output still says `[REDACTED:SECRET]` with the secret's own name,
@@ -316,8 +318,10 @@ secret-run canary deploy --look-in ~ -- example-deploy --dry-run
 ## Claude Code hook
 
 Output that `secret-run` relays is redacted, but a value can still reach an AI agent later, when
-the agent reads a log or a file that a command wrote. `secret-run hook` is a `PostToolUse` hook
-for Claude Code that replaces such values in a tool's result before Claude reads it.
+the agent reads a log or a file that a command wrote. `secret-run hook` is a hook for Claude Code
+that replaces such values before Claude reads them: in a tool's result (`PostToolUse`), and in
+the output of `Bash` and `Monitor` commands, which it sends through `secret-run redact` before
+they run (`PreToolUse`).
 
 Each run with secrets records an index of the forms that `secret-run` redacts, under
 `~/.local/state/secret-run/`. For each form, as it is and as it is compared (see above), it holds
@@ -343,15 +347,41 @@ exits with 1. To keep the command's exit code, use it as
 `set -o pipefail; COMMAND 2>&1 | secret-run redact`. Each byte is compared with the index by
 HMAC, so a command that prints many megabytes takes seconds longer.
 
+Before a `Bash` command runs, the hook rewrites `COMMAND` as
+`set -o pipefail; COMMAND 2>&1 | secret-run redact`, and a `Monitor` command as
+`COMMAND 2>&1 | secret-run redact`. So the output of a call that fails, which `PostToolUse`
+cannot replace, and the lines of a `Monitor` are redacted too, and a `Bash` call keeps the
+command's exit code. Standard error comes out with standard output.
+
+- It rewrites only one simple command, such as `make build`, or for `Monitor` a pipeline of
+  them. A command with `;`, `&&`, `||`, `&`, a redirection, `$(...)`, a comment or more than one
+  line is left as it is, and so is a `Bash` pipeline, whose exit code `pipefail` could change.
+  So are `cd`, `export`, `source` and the other builtins that change the shell, whose change a
+  pipeline would lose.
+- It never decides a permission. Claude Code checks the rewritten command against its rules, so
+  allow the two parts that it adds (below), or every `Bash` call asks first.
+- Each time it runs before a tool, it notes the time. A run with secrets that Claude Code starts
+  (`CLAUDECODE` is set) warns when the hook has not run in the last 10 minutes, and with
+  `require_hook = true` at the top of the declaration it stops with exit 2 instead, before it
+  reads any secret.
+
 Add this to a Claude Code settings file, such as `~/.claude/settings.json`. With no `matcher`
-the hook runs after every tool, not only `Bash`, and returns each result in the shape it got.
+the hook runs for every tool, not only `Bash`, and returns each result in the shape it got.
 It has been tried with Claude Code 2.1.340 on `Bash` and `Read` results; the documentation
-does not give the shapes of the other tools' results. `secret-run` must be on the `PATH` that
-Claude Code starts hooks with.
+does not give the shapes of the other tools' results. The rewriting was tried with Claude Code
+2.1.345 by a hook that rewrote commands the same way. `secret-run` must be on the `PATH` that
+Claude Code starts hooks with, and on the `PATH` of its `Bash` tool.
 
 ```json
 {
   "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          { "type": "command", "command": "secret-run", "args": ["hook"] }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "hooks": [
@@ -359,6 +389,9 @@ Claude Code starts hooks with.
         ]
       }
     ]
+  },
+  "permissions": {
+    "allow": ["Bash(set -o pipefail)", "Bash(secret-run redact)"]
   }
 }
 ```
@@ -378,11 +411,14 @@ key, also add a deny rule (a check on paths, which a command can get around):
 What the hook does not cover, according to Claude Code's hooks documentation:
 
 - A tool call that fails, such as a `Bash` command that exits with a code other than 0
-  (including 86), runs `PostToolUseFailure` hooks instead, which cannot replace the result.
+  (including 86), runs `PostToolUseFailure` hooks instead, which cannot replace the result. Only
+  a command that the hook rewrote before it ran is redacted then.
+- Lines that the `Monitor` tool feeds to Claude are redacted only when the hook rewrote the
+  command. The documentation describes no hook that can replace them afterwards.
+- The documentation describes limits on `updatedInput` in auto mode; the rewriting was not
+  tried there.
 - It changes only what Claude reads. Files the tool wrote and telemetry such as OpenTelemetry
   keep the original.
-- Lines that the `Monitor` tool feeds to Claude from a command running in the background. The
-  documentation describes no hook that can replace them.
 - A value cut in two, for example where a long result is shortened, is not found: only whole
   forms are.
 - When a `Bash` result is too long, Claude gets the path of a file that holds it and a preview.
