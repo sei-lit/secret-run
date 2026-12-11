@@ -11,6 +11,7 @@ secret-run <profile> [--file NAME]... -- <command> [args...]
 secret-run canary <profile> [--file NAME]... [--look-in DIR]... -- <command> [args...]
 secret-run check
 secret-run hook
+<command> | secret-run redact
 ```
 
 `secret-run <profile> -- <command>` reads the secrets of the profile and starts the command
@@ -331,6 +332,16 @@ The hook reads the event that Claude Code passes on standard input. When the too
 contains a whole form of a recorded secret, it prints the same result with each form replaced by
 `[REDACTED:NAME]`, as `updatedToolOutput`, which Claude Code gives to Claude instead of the
 original. Otherwise it prints nothing.
+
+`secret-run redact` does the same to a stream: it copies its standard input to its standard
+output with each form of a recorded secret replaced. It lets the output through as soon as no
+form can still be arriving in it, so the lines of a long-running command go out as they come. A
+part that may be the start of a form is held until the rest arrives, or until nothing has come
+for 0.2 seconds if fewer than 8 bytes of it have come. When a run records an index, it reads the
+indexes again. If it cannot read them, it shows nothing more, says so on standard error, and
+exits with 1. To keep the command's exit code, use it as
+`set -o pipefail; COMMAND 2>&1 | secret-run redact`. Each byte is compared with the index by
+HMAC, so a command that prints many megabytes takes seconds longer.
 
 Add this to a Claude Code settings file, such as `~/.claude/settings.json`. With no `matcher`
 the hook runs after every tool, not only `Bash`, and returns each result in the shape it got.

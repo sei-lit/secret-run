@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 
-from secret_run.matching import MIN_LENGTH, Span, View, forms, needles, normalize, replace
+from secret_run.matching import MIN_LENGTH, Span, View, forms, merged, needles, replace
 
 HEAD = MIN_LENGTH
 KEEP_SECONDS = 30 * 24 * 60 * 60
@@ -135,17 +135,34 @@ class Index:
 
     def redact(self, text: str) -> str:
         data = text.encode("utf-8", "surrogatepass")
-        spans = self._find(data, self._heads)
-        found = self._find(normalize(data), self._normalized_heads) if self._normalized_heads else []
-        if found:
-            view = View(data)
-            spans += [(view.start(start), view.end(end - 1), name) for start, end, name in found]
+        spans, _ = self.look(data)
         return replace(data, spans).decode("utf-8", "surrogatepass") if spans else text
 
-    def _find(self, data: bytes, heads: Heads) -> list[Span]:
-        return [
-            (start, start + length, name)
-            for start in range(len(data) - HEAD + 1)
-            for length, full, name in heads.get(_mac(self._key, data[start : start + HEAD]), ())
-            if _mac(self._key, data[start : start + length]) == full
-        ]
+    def look(self, data: bytes, more_to_come: bool = False) -> tuple[list[Span], int]:
+        """The whole forms in data, and how much of data can be let through before more of it arrives."""
+        spans, waiting = self._look(data, self._heads)
+        cut = min(waiting, len(data) - HEAD + 1 if more_to_come else len(data))
+        if self._normalized_heads:
+            view = View(data)
+            found, waiting = self._look(view.normalized, self._normalized_heads)
+            spans += [(view.start(start), view.end(end - 1), name) for start, end, name in found]
+            length = len(view.normalized)
+            for i in (waiting, max(length - HEAD + 1, 0) if more_to_come else length):
+                if i < length:
+                    cut = min(cut, view.start(i))
+        cut = max(cut, 0)
+        for start, end, _ in reversed(merged(spans)):
+            if start < cut < end:
+                cut = start
+        return spans, cut
+
+    def _look(self, data: bytes, heads: Heads) -> tuple[list[Span], int]:
+        """The whole forms in data, and where the first one starts that data ends too early to hold."""
+        found, waiting = [], len(data)
+        for start in range(len(data) - HEAD + 1):
+            for length, full, name in heads.get(_mac(self._key, data[start : start + HEAD]), ()):
+                if start + length > len(data):
+                    waiting = min(waiting, start)
+                elif _mac(self._key, data[start : start + length]) == full:
+                    found.append((start, start + length, name))
+        return found, waiting
