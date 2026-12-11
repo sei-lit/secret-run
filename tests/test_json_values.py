@@ -38,7 +38,8 @@ class JsonValueTest(unittest.TestCase):
     def setUp(self):
         self.h = Harness(self)
         self.credential = dummy_credential()
-        self.token = "dmytok_" + secrets.token_hex(12)
+        # Not token_hex: now and then it is nearly all digits, and a string of digits does not look made by a program.
+        self.token = "dmytok_" + "".join(secrets.choice("abcdef") + secrets.choice("0123456789") for _ in range(12))
         self.h.put("CONTACT", json.dumps(CONTACT).encode())
         self.h.put("CREDENTIAL", json.dumps(self.credential, indent=2).encode())
         config = json.dumps({"endpoint": "https://settings.example.com/" + "dummy/" * 30, "api_token": self.token})
