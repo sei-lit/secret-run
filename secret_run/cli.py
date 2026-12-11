@@ -68,10 +68,13 @@ def main(argv: list[str] | None = None) -> int:
 
 def _warnings(decl: declaration.Declaration, parent_env: Mapping[str, str]) -> list[str]:
     """Places and commands that a profile names but that are not there, which may be misspelled."""
-    path = os.pathsep.join(os.get_exec_path(build_env(parent_env, decl.passthrough, {})))
     warnings = []
     for profile in decl.profiles.values():
+        path = os.pathsep.join(os.get_exec_path(build_env(parent_env, profile.passthrough, {})))
         warnings += [f"profile {profile.name!r}: scan folder {f} does not exist" for f in profile.scan if not f.is_dir()]
+        for pattern in profile.expected:
+            if not any(pattern.is_relative_to(folder) for folder in profile.scan):
+                warnings.append(f"profile {profile.name!r}: expected {pattern} is in no scan folder, so nothing is looked for there")
         for command in profile.commands:
             where = f"profile {profile.name!r}: command {command!r}"
             if "/" in command:

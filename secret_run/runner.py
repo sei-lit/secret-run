@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import os
 import signal
 import subprocess
@@ -66,11 +67,15 @@ def run(
     needles = {name: forms(value) for name, value in values.items()}
     started = scan_start()
     earlier = stamps(profile.scan, started, skip=base) if needles else {}
-    exit_code, _ = execute(decl, command, parent_env, files, values, needles, base, program)
+    exit_code, _ = execute(decl, profile, command, parent_env, files, values, needles, base, program)
     found = scan(profile.scan, started, needles, skip=base, unchanged=earlier) if needles else []
-    for secret, path in found:
-        sys.stderr.write(f"secret-run: {secret} was written to {path}\n")
-    if found:
+    expected = {os.path.realpath(file) for pattern in profile.expected for file in glob.glob(str(pattern), recursive=True)}
+    for secret, place in [(secret, place) for secret, file, place in found if os.path.realpath(file) in expected]:
+        sys.stderr.write(f"secret-run: {secret} is in {place}, where the profile expects it\n")
+    written = [(secret, place) for secret, file, place in found if os.path.realpath(file) not in expected]
+    for secret, place in written:
+        sys.stderr.write(f"secret-run: {secret} was written to {place}\n")
+    if written:
         sys.stderr.write(f"secret-run: exiting with {EXIT_FOUND}; {command[0]} exited with {exit_code}\n")
         return EXIT_FOUND
     return exit_code
@@ -83,6 +88,7 @@ def scan_start() -> float:
 
 def execute(
     decl: Declaration,
+    profile: Profile,
     command: Sequence[str],
     parent_env: Mapping[str, str],
     files: Collection[str],
@@ -111,7 +117,7 @@ def execute(
             else:
                 env_values[secret.env] = os.fsdecode(value)
         argv = [command[0], *(_fill_paths(arg, paths) for arg in command[1:])]
-        return start_and_wait(argv, build_env(parent_env, decl.passthrough, env_values), needles, program, stdin)
+        return start_and_wait(argv, build_env(parent_env, profile.passthrough, env_values), needles, program, stdin)
     finally:
         if run_dir:
             run_dir.remove()

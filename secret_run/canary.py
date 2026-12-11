@@ -105,10 +105,10 @@ def run(
     folders = _outermost([*profile.scan, decl.path.parent, Path(tempfile.gettempdir()), *look_in])
     started = scan_start()
     earlier = stamps(folders, started, skip=base)
-    exit_code, streams = execute(decl, command, parent_env, files, values, needles, base, program)
+    exit_code, streams = execute(decl, profile, command, parent_env, files, values, needles, base, program)
     written = {name: sorted(stream for stream, found in streams.items() if name in found) for name in values}
     found = scan(folders, started, needles, skip=base, unchanged=earlier)
-    for name, place in sorted({(name, _short(place, decl.path.parent)) for name, place in found}):
+    for name, place in sorted({(name, _short(place, decl.path.parent)) for name, _, place in found}):
         written[name].append(place)
     for name, places in written.items():
         sys.stderr.write(f"secret-run: canary: {name} was written to {', '.join(places) or 'nothing that was looked at'}\n")
