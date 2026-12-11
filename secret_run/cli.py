@@ -8,7 +8,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from secret_run import canary, commands, declaration, homes, hook, runner
+from secret_run import canary, commands, declaration, homes, hook, pipe, runner
 from secret_run.declaration import DeclarationError
 from secret_run.environment import build_env
 from secret_run.source import FetchError
@@ -19,6 +19,7 @@ usage: secret-run <profile> [--file NAME]... -- <command> [args...]
        secret-run canary <profile> [--file NAME]... [--look-in DIR]... -- <command> [args...]
        secret-run check
        secret-run hook
+       <command> | secret-run redact
 """
 EXIT_NOT_STARTED = 2
 
@@ -34,6 +35,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args == ["hook"]:
         return hook.main(sys.stdin.buffer, sys.stdout)
+    if args == ["redact"]:
+        return pipe.main(sys.stdin.fileno(), sys.stdout.fileno())
     try:
         if args == ["check"]:
             decl = declaration.load(declaration.find(Path.cwd()))

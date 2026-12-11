@@ -371,8 +371,8 @@ def _forwarding_signals(child: subprocess.Popen, own_group: bool) -> Iterator[No
 def _relay(stream: BinaryIO, fd: int, redactor: Redactor) -> None:
     try:
         while chunk := os.read(stream.fileno(), 65536):
-            _write_all(fd, redactor.feed(chunk))
-        _write_all(fd, redactor.flush())
+            write_all(fd, redactor.feed(chunk))
+        write_all(fd, redactor.flush())
     except BrokenPipeError:
         pass  # Closing our end below gives the command the same broken pipe it would get without us.
     finally:
@@ -388,7 +388,7 @@ def _write_and_close(stream: BinaryIO, data: bytes) -> None:
             stream.close()
 
 
-def _write_all(fd: int, data: bytes) -> None:
+def write_all(fd: int, data: bytes) -> None:
     view = memoryview(data)
     while view:
         view = view[os.write(fd, view) :]
