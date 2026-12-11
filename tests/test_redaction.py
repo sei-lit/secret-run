@@ -79,7 +79,8 @@ class RedactorTest(unittest.TestCase):
 
     def test_a_long_value_does_not_slow_the_relay_down(self):
         # Design review: 20 MB of output took 10 s with a 1 MB value, and 0.14 s with a 2 KB one.
-        output = secrets.token_bytes(2 << 20)
+        # Not 2 MB: a relay that searches all it let through again slows down only past the longest form, the value's hex.
+        output = secrets.token_bytes(8 << 20)
 
         def seconds(value: bytes) -> float:
             redactor, started = Redactor({"VALUE": forms(value)}), time.perf_counter()
@@ -90,7 +91,7 @@ class RedactorTest(unittest.TestCase):
 
         short = min(seconds(secrets.token_bytes(2048)) for _ in range(3))
         long = min(seconds(secrets.token_bytes(1 << 20)) for _ in range(3))
-        self.assertLess(long, 20 * short)
+        self.assertLess(long, 3 * short)
 
 
 class RelayTest(unittest.TestCase):

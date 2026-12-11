@@ -33,6 +33,15 @@ a profile that has no secrets, the output is not relayed at all. A value that a 
 from a secret, such as a token it signs with a key or a hash, is not a form of the secret and is
 neither redacted nor looked for.
 
+Forms are compared after leaving out spaces, tabs, line breaks and colons, and after undoing XML
+character references (`&amp;`, `&lt;`, `&#65;`) and backslash escapes (`\=`, `\:`, `\ `), in both
+the form and the output. So base64 wrapped into lines, hex with `:` between bytes, and a value
+escaped for an XML or properties file are redacted too, as is a value that the command trims of
+the space or carriage return that the source printed after it. A form that runs over several lines
+is replaced by one `[REDACTED:NAME]`. When the output stops just after a line break or space that
+may be inside such a form, up to 3 bytes of the form before it are let through, so that a line or a
+prompt is not held back.
+
 A value shorter than 8 bytes can be neither redacted nor told apart from other output, so
 `secret-run` stops before it starts the command and exits with 2. Do not declare a value that is
 not secret, such as the name of a key, as a secret. To pass a short secret anyway, declare
@@ -169,8 +178,10 @@ the agent reads a log or a file that a command wrote. `secret-run hook` is a `Po
 for Claude Code that replaces such values in a tool's result before Claude reads it.
 
 Each run with secrets records an index of the forms that `secret-run` redacts, under
-`~/.local/state/secret-run/`. For each form it holds the HMAC-SHA256, under a random key made
-once for you, of the whole form and of its first 8 bytes, but never the value or a form of it.
+`~/.local/state/secret-run/`. For each form, as it is and as it is compared (see above), it holds
+the HMAC-SHA256, under a random key made once for you, of the whole form and of its first 8 bytes,
+but never the value or a form of it. An index that an earlier version wrote finds only the forms
+as they are, until a run records the secret again.
 The folder is readable only by you (mode 700, files 600), and an index that no run has written
 for 30 days is removed.
 

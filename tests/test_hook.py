@@ -98,6 +98,23 @@ class HookTest(unittest.TestCase):
         self.assertEqual(updated["file"]["content"], "token=[REDACTED:DUMMY_TOKEN]\n[REDACTED:DUMMY_PEM]\nend\n")
         self.assertEqual({**updated["file"], "content": None}, {**event["tool_response"]["file"], "content": None})
 
+    def test_a_recorded_secret_split_by_colons_or_lines_is_replaced(self):
+        self.record("token")
+        token = self.h.values["DUMMY_TOKEN"].encode()
+        colons = ":".join("%02x" % byte for byte in token)
+        updated = self.updated(self.hook(bash_event(f"id {colons}\nkey\n{token.hex()[:8]}\n{token.hex()[8:]}\n")))
+        self.assertEqual(updated["stdout"], "id [REDACTED:DUMMY_TOKEN]\nkey\n[REDACTED:DUMMY_TOKEN]\n")
+
+    def test_an_index_written_before_normalizing_is_still_used_for_the_forms_as_written(self):
+        self.record("token")
+        for path in self.state.glob("*.index.json"):
+            entry = json.loads(path.read_text())
+            del entry["normalized"]
+            path.write_text(json.dumps(entry))
+        token = self.h.values["DUMMY_TOKEN"]
+        updated = self.updated(self.hook(bash_event(f"{token}\n{':'.join('%02x' % b for b in token.encode())}\n")))
+        self.assertEqual(updated["stdout"].split("\n")[0], "[REDACTED:DUMMY_TOKEN]")
+
     def test_a_result_without_a_recorded_secret_gets_no_reply(self):
         self.record()
         # Another key has the same armor lines as the dummy key, and its base64 starts the same way.

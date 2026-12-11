@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 
-from secret_run.matching import MIN_LENGTH, forms, replace
+from secret_run.matching import MIN_LENGTH, Span, View, forms, needles, normalize, replace
 
 HEAD = MIN_LENGTH
 KEEP_SECONDS = 30 * 24 * 60 * 60
@@ -38,10 +38,10 @@ def record(values: Mapping[str, bytes]) -> None:
     _check(directory)
     key = _key(directory)
     for name, value in values.items():
-        # Whole forms, not overlapping windows: with the key, windows that start in known text (a key's armor) give away the rest.
-        forms = [[_mac(key, form[:HEAD]), len(form), _mac(key, form)] for form in _forms(value)]
-        if forms:
-            _write(directory / (_mac(key, name.encode() + b"\0" + value) + SUFFIX), json.dumps({"name": name, "forms": forms}))
+        found = _forms(value)
+        if found:
+            entry = {"name": name, "forms": _macs(key, found), "normalized": _macs(key, needles(found))}
+            _write(directory / (_mac(key, name.encode() + b"\0" + value) + SUFFIX), json.dumps(entry))
     expired = time.time() - KEEP_SECONDS
     for path in directory.iterdir():
         with suppress(FileNotFoundError):
@@ -58,6 +58,11 @@ def _forms(value: bytes) -> list[bytes]:
             continue  # A form that is not UTF-8 cannot appear as itself in the text of a tool's result.
         found.append(form)
     return found
+
+
+def _macs(key: bytes, found: list[bytes]) -> list[list]:
+    # Whole forms, not overlapping windows: with the key, windows that start in known text (a key's armor) give away the rest.
+    return [[_mac(key, form[:HEAD]), len(form), _mac(key, form)] for form in found]
 
 
 def _check(directory: Path) -> None:
@@ -93,10 +98,14 @@ def _mac(key: bytes, data: bytes) -> str:
     return hmac.digest(key, data, "sha256")[:8].hex()
 
 
+Heads = dict[str, list[tuple[int, str, str]]]
+
+
 class Index:
-    def __init__(self, key: bytes, heads: dict[str, list[tuple[int, str, str]]]):
+    def __init__(self, key: bytes, heads: Heads, normalized_heads: Heads):
         self._key = key
         self._heads = heads
+        self._normalized_heads = normalized_heads
 
     @classmethod
     def load(cls) -> Index | None:
@@ -105,22 +114,32 @@ class Index:
         if not (directory / KEY).exists():
             return None
         _check(directory)
-        heads: dict[str, list[tuple[int, str, str]]] = {}
+        heads: Heads = {}
+        normalized_heads: Heads = {}
         for path in directory.glob("*" + SUFFIX):
             try:
                 entry = json.loads(path.read_text())
-                for head, length, full in entry["forms"]:
-                    heads.setdefault(head, []).append((length, full, entry["name"]))
+                # An index written before normalizing has no "normalized" list; its forms are still looked for as written.
+                for found, into in ((entry["forms"], heads), (entry.get("normalized", []), normalized_heads)):
+                    for head, length, full in found:
+                        into.setdefault(head, []).append((length, full, entry["name"]))
             except (OSError, ValueError, KeyError, TypeError) as e:
                 sys.stderr.write(f"secret-run: skipped the index {path}: {e}\n")
-        return cls((directory / KEY).read_bytes(), heads) if heads else None
+        return cls((directory / KEY).read_bytes(), heads, normalized_heads) if heads else None
 
     def redact(self, text: str) -> str:
         data = text.encode("utf-8", "surrogatepass")
-        spans = [
+        spans = self._find(data, self._heads)
+        found = self._find(normalize(data), self._normalized_heads) if self._normalized_heads else []
+        if found:
+            view = View(data)
+            spans += [(view.start(start), view.end(end - 1), name) for start, end, name in found]
+        return replace(data, spans).decode("utf-8", "surrogatepass") if spans else text
+
+    def _find(self, data: bytes, heads: Heads) -> list[Span]:
+        return [
             (start, start + length, name)
             for start in range(len(data) - HEAD + 1)
-            for length, full, name in self._heads.get(_mac(self._key, data[start : start + HEAD]), ())
+            for length, full, name in heads.get(_mac(self._key, data[start : start + HEAD]), ())
             if _mac(self._key, data[start : start + length]) == full
         ]
-        return replace(data, spans).decode("utf-8", "surrogatepass") if spans else text
