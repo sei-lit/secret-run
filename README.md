@@ -437,8 +437,8 @@ writes nothing. `secret-run setup --write` adds what they lack, after it copies 
 was to `settings.json.<date>-<time>.bak` beside it:
 
 - It adds entries and changes or removes none. A hook that runs `secret-run hook` in another
-  form, such as `"command": "secret-run hook"` or a path to `secret-run`, counts as there. When
-  nothing is missing, it does not touch the file.
+  form, such as `"command": "secret-run hook"`, a path to `secret-run` or `--no-refuse`, counts
+  as there. When nothing is missing, it does not touch the file.
 - It keeps the file's indentation, but writes every list with one item on each line.
 - It stops with exit 2 and changes nothing when the file is not JSON, or when `hooks`,
   `permissions` or one of their lists has another shape.
@@ -449,9 +449,9 @@ was to `settings.json.<date>-<time>.bak` beside it:
 Code runs the hooks of a project's shared `.claude/settings.json` for everyone who works in it,
 so put them there only when everyone has `secret-run`.
 
-It also starts the `secret-run` that the hooks name, in a home of its own, with an event before a
-`Bash` command, and says when it is not found or does not rewrite the command, as one older than
-this README does not. It exits with 0 when the file has every entry and that `secret-run` works,
+It also starts the `secret-run` that the hooks name, in a home of its own, with an event before
+the `Bash` command `true && true`, and says when it is not found or does not rewrite it, as one
+older than this README does not. It exits with 0 when the file has every entry and that `secret-run` works,
 with 1 when something is missing or does not work, and with 2 when it cannot read the file. An
 older `secret-run` does not know `setup` and answers `put -- between the profile and the
 command`: install it again.

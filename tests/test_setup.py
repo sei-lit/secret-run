@@ -13,6 +13,10 @@ from tests.harness import REPO, SYSTEM_PATH, Harness, Result
 NEW = f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -m secret_run "$@"\n'
 # A secret-run from before the hook rewrote commands: it read the event and printed nothing for PreToolUse.
 OLD = "#!/bin/sh\ncat >/dev/null\n"
+# A secret-run whose hook rewrote one command but left a list of them as it was.
+ONE_COMMAND = """#!/bin/sh
+grep -q '&&' || echo '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": {}}}'
+"""
 PRE = {"hooks": [{"type": "command", "command": "secret-run", "args": ["hook"]}]}
 RULES = ["Bash(set -o pipefail)", "Bash(secret-run redact)"]
 DENY = "Read(~/.local/state/secret-run/**)"
@@ -130,6 +134,8 @@ class SetupTest(unittest.TestCase):
             {"type": "command", "command": "secret-run hook"},
             {"type": "command", "command": f"{elsewhere} hook", "timeout": 30},
             {"type": "command", "command": str(elsewhere), "args": ["hook"]},
+            {"type": "command", "command": "secret-run hook --no-refuse"},
+            {"type": "command", "command": "secret-run", "args": ["hook", "--no-refuse"]},
         ]:
             with self.subTest(handler=handler):
                 given = {"hooks": {e: [{"hooks": [handler]}] for e in ("PreToolUse", "PostToolUse")}, "permissions": {"allow": RULES, "deny": [DENY]}}
@@ -172,13 +178,16 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.read_settings(), readme_settings())
 
     def test_an_older_secret_run_that_the_hook_would_start_is_named(self):
-        self.install(OLD)
-        r = self.setup("--write")
-        self.assertEqual(r.exit_code, 1)
-        self.assertIn(f"the hook runs {self.program}, which does not rewrite commands".encode(), r.stdout)
-        self.assertIn(b"install it again", r.stdout)
-        self.assertEqual(self.read_settings(), readme_settings())
-        self.assertEqual(self.setup().exit_code, 1)
+        for script in [OLD, ONE_COMMAND]:
+            with self.subTest(script=script):
+                self.settings.unlink(missing_ok=True)
+                self.install(script)
+                r = self.setup("--write")
+                self.assertEqual(r.exit_code, 1)
+                self.assertIn(f"the hook runs {self.program}, which does not rewrite a list of commands".encode(), r.stdout)
+                self.assertIn(b"install it again", r.stdout)
+                self.assertEqual(self.read_settings(), readme_settings())
+                self.assertEqual(self.setup().exit_code, 1)
 
     def test_an_older_secret_run_at_a_path_in_the_settings_is_named(self):
         old = self.install(OLD, self.h.root / "old")

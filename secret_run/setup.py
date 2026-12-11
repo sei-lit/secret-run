@@ -17,10 +17,11 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-from secret_run.hook import FILTER
+from secret_run.hook import FILTER, REFUSE_SECONDS
 
 HOOK = {"type": "command", "command": "secret-run", "args": ["hook"]}
-PROBE = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "true"}}
+# A list, not one command: a hook from before lists were rewritten left it as it was, and no refusal comes in a home of its own.
+PROBE = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "true && true"}}
 EXIT_MISSING = 1
 
 
@@ -41,7 +42,13 @@ class Entry:
 
 
 ENTRIES = (
-    Entry("hooks", "PreToolUse", {"hooks": [HOOK]}, "sends the output of Bash and Monitor commands through `secret-run redact`, also when they fail"),
+    Entry(
+        "hooks",
+        "PreToolUse",
+        {"hooks": [HOOK]},
+        "sends the output of Bash and Monitor commands through `secret-run redact`, also when they fail,"
+        f" and for {REFUSE_SECONDS // 60} minutes after a run with secrets refuses a call that it cannot rewrite",
+    ),
     Entry("hooks", "PostToolUse", {"hooks": [HOOK]}, "replaces recorded secrets in each tool's result before Claude reads it"),
     Entry("permissions", "allow", "Bash(set -o pipefail)", "the hook adds this to each Bash command it rewrites; without the rule, each asks first"),
     Entry("permissions", "allow", f"Bash({FILTER})", "the hook adds this to each Bash command it rewrites, too"),
@@ -118,7 +125,7 @@ def _hooks(groups: list) -> list[tuple[str, str]]:
         handlers = group.get("hooks") if isinstance(group, dict) else None
         for handler in handlers if isinstance(handlers, list) else []:
             words = _words(handler)
-            if len(words) == 2 and isinstance(words[0], str) and Path(words[0]).name == "secret-run" and words[1] == "hook":
+            if words[1:] in (["hook"], ["hook", "--no-refuse"]) and isinstance(words[0], str) and Path(words[0]).name == "secret-run":
                 found.append((group.get("matcher") or "*", words[0]))
     return found
 
@@ -161,7 +168,7 @@ def _program_problem(program: str, env: Mapping[str, str]) -> str | None:
     if done.returncode != 0:
         return f"the hook runs {found}, which exited with {done.returncode}; if it is an older secret-run, install it again"
     if b'"updatedInput"' not in done.stdout:
-        return f"the hook runs {found}, which does not rewrite commands before they run: it is older than this secret-run, so install it again"
+        return f"the hook runs {found}, which does not rewrite a list of commands before it runs: it is older than this secret-run, so install it again"
     return None
 
 
