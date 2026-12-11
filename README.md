@@ -146,7 +146,7 @@ directory that has one.
 ## Declaration
 
 ```toml
-version = 1
+version = 2                                          # see "Versions" below
 passthrough = ["PATH", "HOME", "TMPDIR", "LANG"]   # parent variables any command may see
 default_source = "vault"
 
@@ -190,6 +190,7 @@ scan = ["./build", "~/.cache/example-tool"]          # relative to this file; ~ 
 [profiles.sign]
 secrets = ["SIGNING_KEY", "KEYSTORE"]
 commands = ["example-signer"]
+own_home = false                                     # it reads settings that are only in your own home
 
 [profiles.upload]
 secrets = ["UPLOAD_CREDENTIALS", "ARCHIVE_PASSWORD"]
@@ -204,8 +205,7 @@ expected = ["build/*.zip"]                           # where the value belongs: 
 
 [profiles.release]
 secrets = ["API_TOKEN", "TOOL_LOGIN"]
-commands = ["example-releaser"]
-own_home = true                                      # a HOME and TMPDIR of its own, always looked at
+commands = ["example-releaser"]                      # gets a HOME and TMPDIR of its own (own_home)
 ```
 
 - Secrets are read each time `secret-run` starts, by running the source's `command` with
@@ -250,12 +250,24 @@ own_home = true                                      # a HOME and TMPDIR of its 
   too, the run exits with 86 as before. A file outside the profile's `scan` folders is never
   looked at, and `check` warns of such a pattern.
 
+### Versions
+
+`version = 2` is `version = 1` with one change: a profile with secrets has `own_home = true` (see
+below) unless it says `own_home = false`. A declaration with `version = 1` works as before, where
+a profile has its own home only when it says `own_home = true`.
+
+To move a declaration to version 2, change its `version` and run each profile once. A tool that
+then misses a login or settings that it keeps in your own home either gets them set up in the
+profile's home, or its profile says `own_home = false`. A `secret-run` from before version 2 stops
+with exit 2 on such a declaration, so install a newer one wherever the declaration is used.
+
 ### A home of its own
 
-A profile with `own_home = true` gives its commands a `HOME` and a `TMPDIR` of their own, which
-`secret-run` makes under `~/.local/state/secret-run/profiles/` (mode 700) and keeps from run to
-run, so what a tool keeps in its home, such as a cache, is there the next time. They are set
-even when `passthrough` names `HOME` or `TMPDIR`. After each run, `secret-run` looks at the files
+A profile with `own_home = true`, the default for a profile with secrets in version 2, gives its
+commands a `HOME` and a `TMPDIR` of their own, which `secret-run` makes under
+`~/.local/state/secret-run/profiles/` (mode 700) and keeps from run to run, so what a tool keeps in
+its home, such as a cache, is there the next time. They are set even when `passthrough` names
+`HOME` or `TMPDIR`. After each run, `secret-run` looks at the files
 that changed in both, and in the folder of the declaration, as well as in the profile's `scan`
 folders. So a value that a tool writes to a log of its own under its home is found without
 knowing where the tool keeps its logs.

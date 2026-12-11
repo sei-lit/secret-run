@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal, get_args
 
 FILE_NAME = "secrets.toml"
-VERSION = 1
+VERSIONS = (1, 2)
 RESERVED_PROFILES = frozenset({"check", "canary", "hook"})
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -80,8 +80,8 @@ def _parse(path: Path, data: dict) -> Declaration:
     top = {"version", "passthrough", "default_source", "sources", "secrets", "profiles", "require_hook"}
     _keys(data, "the top level", top, {"version"})
     version = data["version"]
-    if type(version) is not int or version != VERSION:
-        raise DeclarationError(f"version {version!r} is not supported (this secret-run reads version {VERSION})")
+    if type(version) is not int or version not in VERSIONS:
+        raise DeclarationError(f"version {version!r} is not supported (this secret-run reads versions {', '.join(map(str, VERSIONS))})")
     passthrough = _strings(data.get("passthrough", []), "passthrough")
     for name in passthrough:
         _env_name(name, "passthrough")
@@ -136,8 +136,9 @@ def _parse(path: Path, data: dict) -> Declaration:
         if not _PROFILE_NAME.fullmatch(name) or name in RESERVED_PROFILES:
             raise DeclarationError(f"{where}: {name!r} cannot be a profile name")
         _keys(table, where, {"secrets", "scan", "commands", "passthrough", "expected", "linger", "own_home"}, set())
-        own_home = _bool(table, "own_home", where)
         names = _strings(table.get("secrets", []), f"{where}.secrets")
+        # Not the default in version 1: its profiles were written for commands that find what they keep, such as a login, in your own home.
+        own_home = _bool(table, "own_home", where) if "own_home" in table else version >= 2 and bool(names)
         for secret in names:
             if secret not in secrets:
                 raise DeclarationError(f"{where}.secrets names {secret!r}, which is not in [secrets]")

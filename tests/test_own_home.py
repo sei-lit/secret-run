@@ -156,6 +156,48 @@ class OwnHomeTest(unittest.TestCase):
         self.assertNotIn(b"in no scan folder", r.stderr)
 
 
+class VersionTwoTest(unittest.TestCase):
+    """Version 2 is version 1 with own_home = true as the default of a profile with secrets."""
+
+    def setUp(self):
+        self.h = Harness(self)
+        profiles = f"""
+        [profiles.none]
+
+        [profiles.tool]
+        secrets = ["DUMMY_PEM", "DUMMY_TOKEN"]
+        commands = ["{sys.executable}"]
+
+        [profiles.shared]
+        secrets = ["DUMMY_TOKEN"]
+        commands = ["{sys.executable}"]
+        own_home = false
+        """
+        self.h.declare(profiles, keys={"DUMMY_PEM": PLACE}, version=2)
+
+    def home_of(self, profile: str) -> Path:
+        r = self.h.run(profile, "--", sys.executable, "-c", "import pathlib\nprint(pathlib.Path.home())")
+        self.assertEqual(r.exit_code, 0, r.stderr)
+        return Path(r.stdout.decode().strip())
+
+    def test_a_profile_with_secrets_gets_a_home_of_its_own_without_saying_so(self):
+        self.assertNotEqual(self.home_of("tool"), self.h.home)
+        write = "import os, pathlib\n(pathlib.Path.home() / 'tool.log').write_text(os.environ['DUMMY_TOKEN'])"
+        r = self.h.run("tool", "--", sys.executable, "-c", write)
+        self.assertEqual(r.exit_code, 86, r.stderr)
+        self.assertIn(b"DUMMY_TOKEN was written to", r.stderr)
+
+    def test_a_secret_is_placed_in_that_home_without_saying_own_home(self):
+        read = "import pathlib\nprint((pathlib.Path.home() / '.config/dummy-tool/credentials.json').read_text())"
+        r = self.h.run("tool", "--", sys.executable, "-c", read)
+        self.assertEqual(r.exit_code, 0, r.stderr)
+        self.assertEqual(self.h.leaks(r.stdout), [])
+
+    def test_own_home_false_keeps_your_home_and_a_profile_without_secrets_keeps_it_too(self):
+        self.assertEqual(self.home_of("shared"), self.h.home)
+        self.assertEqual(self.home_of("none"), self.h.home)
+
+
 class PlaceDeclarationTest(unittest.TestCase):
     def setUp(self):
         self.h = Harness(self)
