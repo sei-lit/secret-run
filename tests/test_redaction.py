@@ -104,7 +104,8 @@ class RelayTest(unittest.TestCase):
     def test_no_form_of_any_value_reaches_stdout_or_stderr(self):
         # Trials F1 and P2: the forms that got past other tools, a split write, and a grandchild's output.
         r = self.h.run("upload", "--", *self.h.child("--emit"))
-        self.assertEqual(r.exit_code, 0, r.stderr)
+        # 86: the child also writes the values to files beside the declaration and under HOME.
+        self.assertEqual(r.exit_code, 86, r.stderr)
         self.assertEqual(self.h.leaks(r.stdout), [])
         self.assertEqual(self.h.leaks(r.stderr), [])
         self.assertIn(b"[grandchild] raw DUMMY_TOKEN: [REDACTED:DUMMY_TOKEN]", r.stdout)

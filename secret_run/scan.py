@@ -9,6 +9,7 @@ import sys
 import zipfile
 import zlib
 from collections.abc import Iterable, Iterator, Mapping
+from itertools import chain
 from pathlib import Path
 from typing import BinaryIO
 
@@ -31,16 +32,23 @@ def stamps(dirs: Iterable[Path], since: float, skip: Path) -> Stamps:
 
 
 def scan(
-    dirs: Iterable[Path], since: float, needles: Mapping[str, list[bytes]], skip: Path, unchanged: Stamps
+    dirs: Iterable[Path],
+    since: float,
+    needles: Mapping[str, list[bytes]],
+    skip: Path,
+    unchanged: Stamps,
+    more: Iterable[tuple[str, os.stat_result]] = (),
 ) -> list[tuple[str, str, str]]:
-    """(secret, file, place in it) for each secret found in a regular file under dirs that changed at or after since."""
-    found, finder = [], Finder(needles)
+    """(secret, file, place in it) for each secret found in a regular file under dirs that changed at or after since, or in more."""
+    found, finder, seen = [], Finder(needles), set()
     for top in dirs:
         if not top.is_dir():
             sys.stderr.write(f"secret-run: {top} is not a folder, so nothing was looked at in it\n")
-    for path, info in _changed(dirs, since, skip):
-        if unchanged.get((info.st_dev, info.st_ino)) == _stamp(info):
+    for path, info in chain(_changed(dirs, since, skip), more):
+        file = (info.st_dev, info.st_ino)
+        if file in seen or unchanged.get(file) == _stamp(info):
             continue
+        seen.add(file)
         try:
             found += [(secret, path, place) for secret, place in _search_file(path, finder)]
         except FileNotFoundError:

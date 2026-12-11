@@ -92,11 +92,12 @@ class ExpectedTest(unittest.TestCase):
         self.assertIn(b"where the profile expects it\n", r.stderr)
         self.assertIn(f"secret-run: TOKEN was written to {self.build / 'log.txt'}\n".encode(), r.stderr)
 
-    def test_check_warns_of_an_expected_file_in_no_scan_folder(self):
-        self.h.declare(f'[profiles.p]\nsecrets = ["TOKEN"]\ncommands = {COMMANDS}\nscan = ["./build"]\nexpected = ["dist/*.zip"]\n')
+    def test_check_warns_of_an_expected_file_in_no_place_that_is_looked_at(self):
+        elsewhere = self.h.out / "dist" / "*.zip"
+        self.h.declare(f'[profiles.p]\nsecrets = ["TOKEN"]\ncommands = {COMMANDS}\nscan = ["./build"]\nexpected = ["{elsewhere}"]\n')
         r = self.h.run("check")
         self.assertEqual(r.exit_code, 0, r.stderr)
-        self.assertIn(f"expected {self.h.work / 'dist/*.zip'} is in no scan folder".encode(), r.stderr)
+        self.assertIn(f"expected {elsewhere} is in no scan folder".encode(), r.stderr)
 
 
 if __name__ == "__main__":

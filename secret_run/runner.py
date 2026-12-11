@@ -14,7 +14,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO
 
-from secret_run import homes, index, processes, tempfiles
+from secret_run import changes, homes, index, processes, tempfiles
 from secret_run.declaration import Declaration, DeclarationError, Linger, Profile
 from secret_run.environment import build_env
 from secret_run.matching import MIN_LENGTH, Finder, forms, normalize
@@ -73,10 +73,14 @@ def run(
     started = scan_start()
     folders = homes.folders(decl, profile)
     earlier = stamps(folders, started, skip=base) if needles else {}
+    mark = changes.mark() if needles else None
 
     def report() -> list[tuple[str, str]]:
         """Say where each secret was found in the files, and return those that are not where the profile expects it."""
-        found = scan(folders, started, needles, skip=base, unchanged=earlier) if needles else []
+        if not needles:
+            return []
+        elsewhere = changes.changed(changes.places(decl.path), mark, skip=[base])
+        found = scan(folders, started, needles, skip=base, unchanged=earlier, more=elsewhere)
         expected = {os.path.realpath(file) for pattern in profile.expected for file in glob.glob(str(pattern), recursive=True)}
         for secret, place in [(secret, place) for secret, file, place in found if os.path.realpath(file) in expected]:
             sys.stderr.write(f"secret-run: {secret} is in {place}, where the profile expects it\n")

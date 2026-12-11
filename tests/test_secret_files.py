@@ -1,6 +1,7 @@
 import gzip
 import json
 import os
+import re
 import signal
 import stat
 import unittest
@@ -38,7 +39,9 @@ class AsFileTest(unittest.TestCase):
     def test_values_passed_as_files_appear_nowhere_the_command_writes(self):
         # Trials F3 and P3: the command writes every value it holds in every form; it holds only paths.
         r = self.h.run("sign", "--", *self.h.child("--emit"))
-        self.assertEqual(r.exit_code, 0, r.stderr)
+        # The one value it holds in its environment is found in the files it wrote beside the declaration and under HOME.
+        self.assertEqual(r.exit_code, 86, r.stderr)
+        self.assertEqual(set(re.findall(rb"secret-run: (\w+) was written to", r.stderr)), {b"DUMMY_TOKEN"})
         written = r.stdout + r.stderr
         for path in (self.h.work / "fake.log", self.h.home / "fake-outside.log"):
             written += path.read_bytes()

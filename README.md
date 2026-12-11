@@ -68,20 +68,49 @@ not secret, such as the name of a key, as a secret. To pass a short secret anywa
 `allow_short = true` on it: it is then passed, but not redacted or looked for, and a warning says
 so.
 
-When the command has ended, `secret-run` looks through the folders listed in the profile's
-`scan` for regular files that changed while it ran, including the contents of gzip files and
-of each member of zip files, for the same forms of each secret. For every secret it finds it
-prints the secret's name and the file (never the value) and exits with 86, whatever the
-command's own exit code was, which it also prints. A file that the profile lists in `expected`
-is reported too, but does not change the exit code. Files outside `scan`, symbolic links and the
-files of other `secret-run` runs are not looked at. Neither is a file that had changed in the
-second before the command started and has not changed since, such as one that the run before
-wrote. A `scan` folder that does not exist when the command ends is reported.
+When the command has ended, `secret-run` looks for the same forms of each secret in the regular
+files that changed while it ran, including the contents of gzip files and of each member of zip
+files: the files of yours under your home folder (`HOME`), in the temporary folder (`TMPDIR`, or
+`/tmp` when it is not set) and in the folder of the declaration, whichever program wrote them,
+and the files in the folders listed in the profile's `scan`. So a log that a tool, or a daemon
+that it talks to, writes under your home is found without anyone knowing where the tool keeps
+its logs. For every secret it finds it prints the secret's name and the file (never the value)
+and exits with 86, whatever the command's own exit code was, which it also prints. A file that
+the profile lists in `expected` is reported too, but does not change the exit code. Files
+elsewhere, such as under `/opt` or on another disk, are looked at only when `scan` names their
+folder; so is `/tmp` when the temporary folder is another, as on macOS, where `TMPDIR` is a
+folder of your own. Symbolic links and the files of other `secret-run` runs are not looked at.
+Neither is a file that had changed before the command started and has not changed since, such
+as one that the run before wrote. A `scan` folder that does not exist when the command ends is
+reported.
 
 Every folder in `scan` is walked after each run, even when nothing in it changed; only the files
 that changed are read. In one trial, walking a build cache of 300,000 files took 11 to 17 seconds
-on every run. List the folders that the command writes to, not shared caches. When runs that
-scan the same folder overlap, a value that one of them writes there is reported by each of them.
+on every run. List the folders that the command writes to outside your home and the temporary
+folder, not shared caches. When runs overlap, a value that one of them writes is reported by
+each of them.
+
+How `secret-run` learns which files changed under your home and in the temporary folder:
+
+- On macOS, from the record of file changes that the system keeps (FSEvents), read from two
+  minutes before the command started, and from the files that processes of yours have open for
+  writing when it ends, as the record has a change to a file that is kept open only once it is
+  closed. So the folders are not walked. On a Mac with 6.8 million files under the home, walking
+  it took 5.5 minutes; reading the record took 2 seconds after a run that wrote 100,000 files,
+  and 12 seconds after one that wrote 300,000. A run that writes nothing takes about half a
+  second longer than without it.
+- macOS asks you before a program reads some folders, or fetches their files from a cloud, so
+  these are left out unless the declaration is in one of them: `~/Desktop`, `~/Documents`,
+  `~/Downloads`, `~/Movies`, `~/Music`, `~/Pictures`, `~/.Trash`, `~/Library/Containers`,
+  `~/Library/Group Containers`, `~/Library/CloudStorage`, `~/Library/Mobile Documents`, and the
+  keychains in `~/Library/Keychains`. When the system says that it did not record every change in
+  a folder, `secret-run` says so.
+- Elsewhere, such as on Linux, it walks those folders, without going into another file system.
+  That takes as long as walking a `scan` folder of the same size (above), on every run.
+- Every file of yours that changed there while the command ran is read, whichever program wrote
+  it. So programs that write much at the same time, such as a browser or another build, make the
+  end of the run slower. On a Mac where several builds ran at once, files that are not left out
+  changed by about 3 GB in 4.5 minutes. Reading 3 GB of such files added 34 seconds to a run.
 
 A profile with secrets must list its `commands`, and the command given to `secret-run` must be
 one of them; otherwise nothing is read and the exit code is 2. This keeps a shell, which could
@@ -247,8 +276,8 @@ commands = ["example-releaser"]                      # gets a HOME and TMPDIR of
   command builds to hold it, relative to the folder of the declaration. `*` matches within a
   folder and `**` across folders. A secret found in such a file is reported as being where the
   profile expects it, and the run keeps the command's exit code. If it is found in any other file
-  too, the run exits with 86 as before. A file outside the profile's `scan` folders is never
-  looked at, and `check` warns of such a pattern.
+  too, the run exits with 86 as before. A file in no place that is looked at (see above) is
+  never looked at, and `check` warns of such a pattern.
 
 ### Versions
 
@@ -284,12 +313,15 @@ by you, and is removed when the command ends, before the files are looked at, an
   instead of being followed, as it could lead out of the home.
 - Two runs of a profile that places files do not run at once: the second exits with 2.
 - A tool that finds the home another way than `HOME`, such as from the system's list of users,
-  or that is given an absolute path, writes where it always does, which may not be looked at. So
-  does one led elsewhere by a variable in `passthrough`, such as `XDG_CONFIG_HOME`.
+  or that is given an absolute path, writes where it always does, such as your own home, which is
+  looked at as for any profile (see above). So does one led elsewhere by a variable in
+  `passthrough`, such as `XDG_CONFIG_HOME`.
 - A tool that keeps a login or settings in your own home does not find them in the profile's
   home until it is set up there.
 - The first run of a tool that fills its home with a large cache is slower: the cache is made
-  again there, and each new file of it is read once when the run ends.
+  again there, and each new file of it is read once when the run ends. In one trial on a Mac, a
+  command that wrote 50,000 files (2 GB) took 26 seconds alone and 99 seconds in a profile's own
+  home; the next run, which wrote nothing, took 5 seconds.
 
 ## Canary runs
 
