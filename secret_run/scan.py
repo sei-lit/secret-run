@@ -26,8 +26,8 @@ def stamps(dirs: Iterable[Path], since: float, skip: Path) -> Stamps:
 
 def scan(
     dirs: Iterable[Path], since: float, needles: Mapping[str, list[bytes]], skip: Path, unchanged: Stamps
-) -> list[tuple[str, str]]:
-    """(secret, file) for each secret found in a regular file under dirs that changed at or after since."""
+) -> list[tuple[str, str, str]]:
+    """(secret, file, place in it) for each secret found in a regular file under dirs that changed at or after since."""
     found, finder = [], Finder(needles)
     for top in dirs:
         if not top.is_dir():
@@ -36,7 +36,7 @@ def scan(
         if unchanged.get((info.st_dev, info.st_ino)) == _stamp(info):
             continue
         try:
-            found += _search_file(path, finder)
+            found += [(secret, path, place) for secret, place in _search_file(path, finder)]
         except FileNotFoundError:
             continue
         except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as e:

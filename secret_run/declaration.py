@@ -40,6 +40,8 @@ class Profile:
     secrets: tuple[str, ...]
     scan: tuple[Path, ...]
     commands: tuple[str, ...]
+    passthrough: tuple[str, ...]
+    expected: tuple[Path, ...]
 
 
 @dataclass(frozen=True)
@@ -123,7 +125,7 @@ def _parse(path: Path, data: dict) -> Declaration:
         where = f"profiles.{name}"
         if not _PROFILE_NAME.fullmatch(name) or name in RESERVED_PROFILES:
             raise DeclarationError(f"{where}: {name!r} cannot be a profile name")
-        _keys(table, where, {"secrets", "scan", "commands"}, set())
+        _keys(table, where, {"secrets", "scan", "commands", "passthrough", "expected"}, set())
         names = _strings(table.get("secrets", []), f"{where}.secrets")
         for secret in names:
             if secret not in secrets:
@@ -138,7 +140,13 @@ def _parse(path: Path, data: dict) -> Declaration:
         commands = _strings(table.get("commands", []), f"{where}.commands")
         if names and not commands:
             raise DeclarationError(f"{where} has secrets, so it must list the commands that may receive them")
-        profiles[name] = Profile(name, names, scan, commands)
+        more = _strings(table.get("passthrough", []), f"{where}.passthrough")
+        for variable in more:
+            _env_name(variable, f"{where}.passthrough")
+            if variable in secrets or variable in {secret.env for secret in secrets.values()}:
+                raise DeclarationError(f"{where}.passthrough has {variable}, the variable of a secret, which the parent could also have")
+        expected = tuple(path.parent / Path(p).expanduser() for p in _strings(table.get("expected", []), f"{where}.expected"))
+        profiles[name] = Profile(name, names, scan, commands, (*passthrough, *more), expected)
 
     return Declaration(path, passthrough, sources, secrets, profiles)
 

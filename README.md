@@ -14,8 +14,9 @@ secret-run hook
 ```
 
 `secret-run <profile> -- <command>` reads the secrets of the profile and starts the command
-in an environment built from nothing: only the names listed in `passthrough`, plus the
-profile's secrets. Nothing else from the parent environment reaches the command.
+in an environment built from nothing: only the names listed in `passthrough`, the
+declaration's and the profile's, plus the profile's secrets. Nothing else from the parent
+environment reaches the command.
 
 `--file NAME` writes the secret `NAME` to a file and replaces `{NAME}` in the command's
 arguments with the path of that file. The secret must be one of the profile's secrets, and it
@@ -70,7 +71,8 @@ When the command has ended, `secret-run` looks through the folders listed in the
 `scan` for regular files that changed while it ran, including the contents of gzip files and
 of each member of zip files, for the same forms of each secret. For every secret it finds it
 prints the secret's name and the file (never the value) and exits with 86, whatever the
-command's own exit code was, which it also prints. Files outside `scan`, symbolic links and the
+command's own exit code was, which it also prints. A file that the profile lists in `expected`
+is reported too, but does not change the exit code. Files outside `scan`, symbolic links and the
 files of other `secret-run` runs are not looked at. Neither is a file that had changed in the
 second before the command started and has not changed since, such as one that the run before
 wrote. A `scan` folder that does not exist when the command ends is reported.
@@ -159,6 +161,13 @@ commands = ["example-signer"]
 [profiles.upload]
 secrets = ["UPLOAD_CREDENTIALS", "ARCHIVE_PASSWORD"]
 commands = ["example-uploader"]
+
+[profiles.package]
+secrets = ["API_TOKEN"]
+commands = ["example-packager"]
+passthrough = ["EXAMPLE_TOOL_HOME"]                  # more parent variables, for this profile only
+scan = ["./build"]
+expected = ["build/*.zip"]                           # where the value belongs: reported, not 86
 ```
 
 - Secrets are read each time `secret-run` starts, by running the source's `command` with
@@ -189,6 +198,15 @@ commands = ["example-uploader"]
   or not. Text that is not base64 as `base64` writes it (standard alphabet, `=` padding) stops
   the run with exit 2, without showing it. It cannot go with `binary`.
 - `check`, `canary` and `hook` cannot be profile names.
+- A profile's `passthrough` adds parent variables for its own commands to those of the
+  declaration's `passthrough`. `check` looks for each command on the `PATH` that the profile
+  passes. The variable of a secret cannot be in it.
+- A profile's `expected` lists files where a secret is right to be, such as a package that the
+  command builds to hold it, relative to the folder of the declaration. `*` matches within a
+  folder and `**` across folders. A secret found in such a file is reported as being where the
+  profile expects it, and the run keeps the command's exit code. If it is found in any other file
+  too, the run exits with 86 as before. A file outside the profile's `scan` folders is never
+  looked at, and `check` warns of such a pattern.
 
 ## Canary runs
 
