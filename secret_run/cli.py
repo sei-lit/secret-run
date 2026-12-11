@@ -8,7 +8,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from secret_run import canary, commands, declaration, hook, runner
+from secret_run import canary, commands, declaration, homes, hook, runner
 from secret_run.declaration import DeclarationError
 from secret_run.environment import build_env
 from secret_run.source import FetchError
@@ -53,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise UsageError(f"--file {name}: profile {profile_name!r} does not have the secret {name!r}")
             if decl.secrets[name].stdin:
                 raise UsageError(f"--file {name}: the secret {name!r} goes to the command's standard input")
+            if decl.secrets[name].place:
+                raise UsageError(f"--file {name}: the secret {name!r} is placed at ~/{decl.secrets[name].place}")
             if not any("{" + name + "}" in arg for arg in command[1:]):
                 raise UsageError(f"--file {name}: no argument of the command contains {{{name}}}")
         if is_canary:
@@ -73,7 +75,7 @@ def _warnings(decl: declaration.Declaration, parent_env: Mapping[str, str]) -> l
         path = os.pathsep.join(os.get_exec_path(build_env(parent_env, profile.passthrough, {})))
         warnings += [f"profile {profile.name!r}: scan folder {f} does not exist" for f in profile.scan if not f.is_dir()]
         for pattern in profile.expected:
-            if not any(pattern.is_relative_to(folder) for folder in profile.scan):
+            if not any(pattern.is_relative_to(folder) for folder in homes.folders(decl, profile)):
                 warnings.append(f"profile {profile.name!r}: expected {pattern} is in no scan folder, so nothing is looked for there")
         for command in profile.commands:
             where = f"profile {profile.name!r}: command {command!r}"

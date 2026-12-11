@@ -175,6 +175,10 @@ decode = "base64"                                    # the source prints it in b
 ref = "example-vault/archive/password"
 stdin = true                                         # written to the command's standard input
 
+[secrets.TOOL_LOGIN]
+ref = "example-vault/tool/login"
+place = "~/.config/example-tool/credentials.json"    # a file in the home of a profile with own_home
+
 [profiles.none]                                      # no secrets: just the closed environment
 
 [profiles.deploy]
@@ -196,6 +200,11 @@ commands = ["example-packager"]
 passthrough = ["EXAMPLE_TOOL_HOME"]                  # more parent variables, for this profile only
 scan = ["./build"]
 expected = ["build/*.zip"]                           # where the value belongs: reported, not 86
+
+[profiles.release]
+secrets = ["API_TOKEN", "TOOL_LOGIN"]
+commands = ["example-releaser"]
+own_home = true                                      # a HOME and TMPDIR of its own, always looked at
 ```
 
 - Secrets are read each time `secret-run` starts, by running the source's `command` with
@@ -237,6 +246,35 @@ expected = ["build/*.zip"]                           # where the value belongs: 
   profile expects it, and the run keeps the command's exit code. If it is found in any other file
   too, the run exits with 86 as before. A file outside the profile's `scan` folders is never
   looked at, and `check` warns of such a pattern.
+
+### A home of its own
+
+A profile with `own_home = true` gives its commands a `HOME` and a `TMPDIR` of their own, which
+`secret-run` makes under `~/.local/state/secret-run/profiles/` (mode 700) and keeps from run to
+run, so what a tool keeps in its home, such as a cache, is there the next time. They are set
+even when `passthrough` names `HOME` or `TMPDIR`. After each run, `secret-run` looks at the files
+that changed in both, and in the folder of the declaration, as well as in the profile's `scan`
+folders. So a value that a tool writes to a log of its own under its home is found without
+knowing where the tool keeps its logs.
+
+A secret with `place = "~/path"` is written, for each run of such a profile, to that path under
+the profile's home, for a tool that reads its login from a fixed file. The file is readable only
+by you, and is removed when the command ends, before the files are looked at, and when
+`secret-run` is killed.
+
+- Only a profile with `own_home = true` can have a secret with `place`. It cannot go with
+  `as_file`, `stdin`, `env`, `suffix` or `--file`, and two secrets of a profile cannot have the
+  same `place`.
+- The folders on the way are made (mode 700). A symlink on the way stops the run with exit 2
+  instead of being followed, as it could lead out of the home.
+- Two runs of a profile that places files do not run at once: the second exits with 2.
+- A tool that finds the home another way than `HOME`, such as from the system's list of users,
+  or that is given an absolute path, writes where it always does, which may not be looked at. So
+  does one led elsewhere by a variable in `passthrough`, such as `XDG_CONFIG_HOME`.
+- A tool that keeps a login or settings in your own home does not find them in the profile's
+  home until it is set up there.
+- The first run of a tool that fills its home with a large cache is slower: the cache is made
+  again there, and each new file of it is read once when the run ends.
 
 ## Canary runs
 
@@ -284,7 +322,8 @@ Each run with secrets records an index of the forms that `secret-run` redacts, u
 `~/.local/state/secret-run/`. For each form, as it is and as it is compared (see above), it holds
 the HMAC-SHA256, under a random key made once for you, of the whole form and of its first 8 bytes,
 but never the value or a form of it. An index that an earlier version wrote finds only the forms
-as they are, until a run records the secret again.
+as they are, until a run records the secret again. A run inside a command of a profile with
+`own_home` records its index there too, and not under that profile's home.
 The folder is readable only by you (mode 700, files 600), and an index that no run has written
 for 30 days is removed.
 

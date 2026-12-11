@@ -14,7 +14,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO
 
-from secret_run import index, processes, tempfiles
+from secret_run import homes, index, processes, tempfiles
 from secret_run.declaration import Declaration, Linger, Profile
 from secret_run.environment import build_env
 from secret_run.matching import MIN_LENGTH, Finder, forms, normalize
@@ -59,6 +59,7 @@ def run(
 ) -> int:
     base = tempfiles.base_dir()
     tempfiles.remove_abandoned(base)
+    home = homes.Home(decl, profile) if profile.own_home else None
     values = fetch_secrets(decl, profile)
     if values:
         try:
@@ -67,11 +68,12 @@ def run(
             sys.stderr.write(f"secret-run: the hook will not find these secrets, as their index could not be written: {e}\n")
     needles = {name: forms(value) for name, value in values.items()}
     started = scan_start()
-    earlier = stamps(profile.scan, started, skip=base) if needles else {}
+    folders = homes.folders(decl, profile)
+    earlier = stamps(folders, started, skip=base) if needles else {}
 
     def report() -> list[tuple[str, str]]:
         """Say where each secret was found in the files, and return those that are not where the profile expects it."""
-        found = scan(profile.scan, started, needles, skip=base, unchanged=earlier) if needles else []
+        found = scan(folders, started, needles, skip=base, unchanged=earlier) if needles else []
         expected = {os.path.realpath(file) for pattern in profile.expected for file in glob.glob(str(pattern), recursive=True)}
         for secret, place in [(secret, place) for secret, file, place in found if os.path.realpath(file) in expected]:
             sys.stderr.write(f"secret-run: {secret} is in {place}, where the profile expects it\n")
@@ -86,12 +88,14 @@ def run(
                 os.kill(pid, signal.SIGTERM)
         _end_what_it_left(command[0], pid if own_group else None, Finder(needles), started, "stop", grace=0)
         tempfiles.remove_abandoned(base)
+        if home:
+            home.remove_placed()
         sys.stderr.write(f"secret-run: was killed before {command[0]} ended, which was then stopped\n")
         report()
 
     guard = _Guard(after_a_kill) if needles else None
     try:
-        exit_code, _ = execute(decl, profile, command, parent_env, files, values, needles, base, program, guard)
+        exit_code, _ = execute(decl, profile, command, parent_env, files, values, needles, base, program, guard, home)
         if report():
             sys.stderr.write(f"secret-run: exiting with {EXIT_FOUND}; {command[0]} exited with {exit_code}\n")
             return EXIT_FOUND
@@ -160,6 +164,7 @@ def execute(
     base: Path,
     program: str | None = None,
     guard: _Guard | None = None,
+    home: homes.Home | None = None,
 ) -> tuple[int, dict[str, set[str]]]:
     """Start the command, or the program for its first word, with each value in its environment or in a file."""
     run_dir = None
@@ -167,7 +172,9 @@ def execute(
         env_values, paths, stdin = {}, {}, None
         for name, value in values.items():
             secret = decl.secrets[name]
-            if name in files or secret.as_file:
+            if secret.place:
+                home.place(secret.place, value)
+            elif name in files or secret.as_file:
                 run_dir = run_dir or tempfiles.RunDir(base)
                 path = str(run_dir.write(name + secret.suffix, value))
                 if name in files:
@@ -181,11 +188,13 @@ def execute(
             else:
                 env_values[secret.env] = os.fsdecode(value)
         argv = [command[0], *(_fill_paths(arg, paths) for arg in command[1:])]
-        env = build_env(parent_env, profile.passthrough, env_values)
+        env = build_env(parent_env, profile.passthrough, env_values) | (home.env() if home else {})
         return start_and_wait(argv, env, needles, program, stdin, profile.linger, guard)
     finally:
         if run_dir:
             run_dir.remove()
+        if home:
+            home.remove_placed()
 
 
 def _fill_paths(arg: str, paths: Mapping[str, str]) -> str:

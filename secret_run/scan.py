@@ -19,6 +19,12 @@ CHUNK = 1 << 20
 Stamps = dict[tuple[int, int], tuple[int, int, int]]
 
 
+def outermost(folders: Iterable[Path]) -> list[Path]:
+    """The folders, without those inside another of them, which would be looked at twice."""
+    unique = {folder.resolve() for folder in folders}
+    return sorted(folder for folder in unique if not any(parent in unique for parent in folder.parents))
+
+
 def stamps(dirs: Iterable[Path], since: float, skip: Path) -> Stamps:
     """The files under dirs that changed at or after since, as they are now; scan leaves them out while they stay so."""
     return {(info.st_dev, info.st_ino): _stamp(info) for _, info in _changed(dirs, since, skip)}

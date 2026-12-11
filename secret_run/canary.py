@@ -13,11 +13,11 @@ import tempfile
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 
-from secret_run import tempfiles
+from secret_run import homes, tempfiles
 from secret_run.declaration import Declaration, DeclarationError, Profile
 from secret_run.matching import forms
 from secret_run.runner import execute, fetch_secrets, scan_start
-from secret_run.scan import scan, stamps
+from secret_run.scan import outermost, scan, stamps
 
 RECORD = "secrets.canary.json"
 _ARMOR = re.compile(r"(-----(?:BEGIN|END) [^\n-]*-----)")
@@ -100,12 +100,13 @@ def run(
         raise DeclarationError(f"profile {profile.name!r} has no secrets to follow")
     base = tempfiles.base_dir()
     tempfiles.remove_abandoned(base)
+    home = homes.Home(decl, profile) if profile.own_home else None
     values = {name: fake_like(value) for name, value in fetch_secrets(decl, profile).items()}
     needles = {name: forms(value) for name, value in values.items()}
-    folders = _outermost([*profile.scan, decl.path.parent, Path(tempfile.gettempdir()), *look_in])
+    folders = outermost([*homes.folders(decl, profile), decl.path.parent, Path(tempfile.gettempdir()), *look_in])
     started = scan_start()
     earlier = stamps(folders, started, skip=base)
-    exit_code, streams = execute(decl, profile, command, parent_env, files, values, needles, base, program)
+    exit_code, streams = execute(decl, profile, command, parent_env, files, values, needles, base, program, home=home)
     written = {name: sorted(stream for stream, found in streams.items() if name in found) for name in values}
     found = scan(folders, started, needles, skip=base, unchanged=earlier)
     for name, place in sorted({(name, _short(place, decl.path.parent)) for name, _, place in found}):
@@ -127,11 +128,6 @@ def run(
         raise DeclarationError(f"could not record the canary run in {path}: {e}") from None
     sys.stderr.write(f"secret-run: canary: recorded in {path}\n")
     return exit_code
-
-
-def _outermost(folders: Iterable[Path]) -> list[Path]:
-    unique = {folder.resolve() for folder in folders}
-    return sorted(folder for folder in unique if not any(parent in unique for parent in folder.parents))
 
 
 def _short(place: str, declared_in: Path) -> str:
