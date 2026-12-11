@@ -1,12 +1,16 @@
 """After a run, the files of yours that changed under your home, in the temporary folder and beside the declaration are looked at, without scan."""
 
+import contextlib
+import io
 import os
 import shutil
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from secret_run import changes, processes
 from tests.harness import COMMANDS, Harness
 
 PROFILES = f"""
@@ -85,14 +89,34 @@ class ChangedFilesTest(unittest.TestCase):
         self.assertEqual(r.exit_code, 0, r.stderr)
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS asks before a program reads these folders")
-    def test_folders_that_macos_asks_about_are_left_out_unless_they_hold_the_declaration(self):
-        r = self.write("tool", self.h.home / "Documents" / "notes.log")
-        self.assertEqual(r.exit_code, 0, r.stderr)
+    def test_folders_that_macos_asks_about_or_keeps_its_search_index_in_are_left_out_unless_they_hold_the_declaration(self):
+        for folder in ("Documents", "Library/Metadata"):
+            with self.subTest(folder):
+                r = self.write("tool", self.h.home / folder / "notes.log")
+                self.assertEqual(r.exit_code, 0, r.stderr)
         project = self.h.home / "Documents" / "project"
         project.mkdir()
         shutil.copy(self.h.work / "secrets.toml", project)
         path = project / "build" / "run.log"
         self.assertFound(self.write("tool", path, cwd=project), path)
+
+
+
+class IncompleteRecordTest(unittest.TestCase):
+    def test_a_folder_whose_changes_the_system_did_not_all_record_is_named_once(self):
+        record = "lost\0/home/a\0path\0/home/a/x.log\0lost\0/home/a\0lost\0/tmp/b\0lost\0/home/a\0"
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(changes, "_ask_the_system", return_value=record),
+            mock.patch.object(processes, "open_for_writing", return_value=set()),
+            contextlib.redirect_stderr(stderr),
+        ):
+            paths = changes._recorded(["/home/a", "/tmp/b"], changes.Mark(0.0, 1))
+        self.assertEqual(paths, {"/home/a/x.log"})
+        self.assertEqual(
+            stderr.getvalue(),
+            "secret-run: the system did not record every change in /home/a, /tmp/b, so files there may not have been looked at\n",
+        )
 
 
 if __name__ == "__main__":

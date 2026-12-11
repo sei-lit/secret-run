@@ -14,9 +14,12 @@ from pathlib import Path
 
 from secret_run import fsevents, index, processes
 
-# Left out on macOS: it asks you before a program reads there, it fetches the files from a cloud, or they are keychains.
+# Left out on macOS: it asks you before a program reads there, it fetches the files from a cloud, they are keychains,
+# or it is the system's search index, whose changes the record did not have in trials.
 _ASKS_FIRST = (".Trash", "Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures", "Library/Containers")
-_ALSO_LEFT_OUT = ("Library/Group Containers", "Library/CloudStorage", "Library/Mobile Documents", "Library/Keychains")
+_ALSO_LEFT_OUT = (
+    "Library/Group Containers", "Library/CloudStorage", "Library/Mobile Documents", "Library/Keychains", "Library/Metadata"
+)
 
 
 @dataclass(frozen=True)
@@ -81,13 +84,15 @@ def _recorded(roots: list[str], since: Mark) -> set[str]:
     except (OSError, subprocess.SubprocessError) as e:
         sys.stderr.write(f"secret-run: could not read the record of file changes, so {', '.join(roots)} were not looked at: {e}\n")
         return set()
-    paths = set()
+    paths, incomplete = set(), {}
     for kind, path in zip(record[0::2], record[1::2]):
         if kind == "path":
             paths.add(path)
         else:
-            where = f"in {path}" if path else f"in {', '.join(roots)}"
-            sys.stderr.write(f"secret-run: the system did not record every change {where}, so files there may not have been looked at\n")
+            incomplete.update(dict.fromkeys([path] if path else roots))
+    if incomplete:
+        # Once for all: on a busy Mac the system says this of the home many times in one record.
+        sys.stderr.write(f"secret-run: the system did not record every change in {', '.join(incomplete)}, so files there may not have been looked at\n")
     return paths | {path for path in processes.open_for_writing() if any(_within(path, root) for root in roots)}
 
 

@@ -103,8 +103,12 @@ How `secret-run` learns which files changed under your home and in the temporary
   these are left out unless the declaration is in one of them: `~/Desktop`, `~/Documents`,
   `~/Downloads`, `~/Movies`, `~/Music`, `~/Pictures`, `~/.Trash`, `~/Library/Containers`,
   `~/Library/Group Containers`, `~/Library/CloudStorage`, `~/Library/Mobile Documents`, and the
-  keychains in `~/Library/Keychains`. When the system says that it did not record every change in
-  a folder, `secret-run` says so.
+  keychains in `~/Library/Keychains`. So is the system's search index in `~/Library/Metadata`,
+  which the record did not have the changes of.
+- When the system says that it did not record every change in a folder, `secret-run` says so,
+  once per run. On a busy Mac it said so of the home in 3 of 4 trials of a minute; in those
+  trials, compared with walking the parts of the home that changed most, the record missed no
+  file outside `~/Library/Metadata`.
 - Elsewhere, such as on Linux, it walks those folders, without going into another file system.
   That takes as long as walking a `scan` folder of the same size (above), on every run.
 - Every file of yours that changed there while the command ran is read, whichever program wrote
