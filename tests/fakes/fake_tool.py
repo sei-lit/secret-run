@@ -39,6 +39,12 @@ FORMS = {
     "hex-colon": lambda v: b":".join(b"%02x" % byte for byte in v),
     "xml-escaped": lambda v: v.replace(b"&", b"&amp;").replace(b"<", b"&lt;").replace(b">", b"&gt;").replace(b'"', b"&quot;"),
     "properties-escaped": lambda v: v.replace(b"\\", b"\\\\").replace(b":", b"\\:").replace(b"=", b"\\=").replace(b" ", b"\\ "),
+    "base64-of-user-colon-value": lambda v: base64.b64encode(b"user:" + v),
+    "hex-upper": lambda v: v.hex().upper().encode(),
+    "utf16le": lambda v: v.decode("utf-8", "surrogateescape").encode("utf-16-le", "surrogatepass"),
+    "base64-trimmed": lambda v: base64.b64encode(v.strip()),
+    "base64-unpadded": lambda v: base64.b64encode(v).rstrip(b"="),
+    "utf16be": lambda v: v.decode("utf-8", "surrogateescape").encode("utf-16-be", "surrogatepass"),
 }
 
 
