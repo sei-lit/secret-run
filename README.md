@@ -125,6 +125,14 @@ them on to the command's process group; in a terminal's foreground, where the te
 sends its own signals to the command, it passes on only SIGTERM. Then it removes its files and
 looks at the files as usual.
 
+SIGKILL cannot be caught, so with a profile that has secrets, `secret-run` starts a small process
+of its own, in its own session, that waits for the run to end. If `secret-run` is killed before
+the command ends, that process stops the command and what it left running, whatever `linger`
+says, removes the files of the run and looks at the files, and writes what it found to the same
+standard error. The caller still sees the exit status of a killed process, not 86. A caller
+that kills every process `secret-run` started, and not only its process group, kills that
+process too.
+
 `secret-run check` reads the declaration and reports mistakes without reading any secret. It
 also warns about a `scan` folder that does not exist, about an entry in `commands` written as a
 path that is not a program, and about one without a `/` that is not found on the `PATH` that the
@@ -195,8 +203,8 @@ expected = ["build/*.zip"]                           # where the value belongs: 
   `binary = true` or `decode`.
 - The source command runs with `secret-run`'s own environment, so that it can sign in.
 - A secret with `as_file = true`, or named by `--file`, is written to a file that only you can
-  read, under `$TMPDIR/secret-run-<uid>/`. The file is removed when the command ends. If
-  `secret-run` itself is killed before it can remove the file, the next run removes it.
+  read, under `$TMPDIR/secret-run-<uid>/`. The file is removed when the command ends, and also
+  when `secret-run` is killed (see above). If that fails too, the next run removes it.
 - Unknown keys are mistakes, so that a misspelled key does not silently do nothing.
 - A secret cannot also be in `passthrough`.
 - `allow_short = true` lets a secret be shorter than 8 bytes (see above).

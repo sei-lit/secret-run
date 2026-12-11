@@ -9,7 +9,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO
@@ -68,18 +68,80 @@ def run(
     needles = {name: forms(value) for name, value in values.items()}
     started = scan_start()
     earlier = stamps(profile.scan, started, skip=base) if needles else {}
-    exit_code, _ = execute(decl, profile, command, parent_env, files, values, needles, base, program)
-    found = scan(profile.scan, started, needles, skip=base, unchanged=earlier) if needles else []
-    expected = {os.path.realpath(file) for pattern in profile.expected for file in glob.glob(str(pattern), recursive=True)}
-    for secret, place in [(secret, place) for secret, file, place in found if os.path.realpath(file) in expected]:
-        sys.stderr.write(f"secret-run: {secret} is in {place}, where the profile expects it\n")
-    written = [(secret, place) for secret, file, place in found if os.path.realpath(file) not in expected]
-    for secret, place in written:
-        sys.stderr.write(f"secret-run: {secret} was written to {place}\n")
-    if written:
-        sys.stderr.write(f"secret-run: exiting with {EXIT_FOUND}; {command[0]} exited with {exit_code}\n")
-        return EXIT_FOUND
-    return exit_code
+
+    def report() -> list[tuple[str, str]]:
+        """Say where each secret was found in the files, and return those that are not where the profile expects it."""
+        found = scan(profile.scan, started, needles, skip=base, unchanged=earlier) if needles else []
+        expected = {os.path.realpath(file) for pattern in profile.expected for file in glob.glob(str(pattern), recursive=True)}
+        for secret, place in [(secret, place) for secret, file, place in found if os.path.realpath(file) in expected]:
+            sys.stderr.write(f"secret-run: {secret} is in {place}, where the profile expects it\n")
+        written = [(secret, place) for secret, file, place in found if os.path.realpath(file) not in expected]
+        for secret, place in written:
+            sys.stderr.write(f"secret-run: {secret} was written to {place}\n")
+        return written
+
+    def after_a_kill(pid: int, own_group: bool) -> None:
+        if not own_group:
+            with suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
+        _end_what_it_left(command[0], pid if own_group else None, Finder(needles), started, "stop", grace=0)
+        tempfiles.remove_abandoned(base)
+        sys.stderr.write(f"secret-run: was killed before {command[0]} ended, which was then stopped\n")
+        report()
+
+    guard = _Guard(after_a_kill) if needles else None
+    try:
+        exit_code, _ = execute(decl, profile, command, parent_env, files, values, needles, base, program, guard)
+        if report():
+            sys.stderr.write(f"secret-run: exiting with {EXIT_FOUND}; {command[0]} exited with {exit_code}\n")
+            return EXIT_FOUND
+        return exit_code
+    finally:
+        if guard:
+            guard.done()
+
+
+class _Guard:
+    """A process of its own that, if secret-run is killed during the run, stops the command and ends the run instead."""
+
+    def __init__(self, after_a_kill: Callable[[int, bool], None]):
+        read, self._write = os.pipe()
+        self.pid = os.fork()
+        if self.pid:
+            os.close(read)
+            return
+        try:
+            os.close(self._write)
+            _watch(read, after_a_kill)
+        except Exception as e:
+            sys.stderr.write(f"secret-run: was killed, and then could not end the run: {e}\n")
+        finally:
+            os._exit(0)
+
+    def started(self, pid: int, own_group: bool) -> None:
+        with suppress(BrokenPipeError):
+            os.write(self._write, b"%d %d started" % (pid, own_group))
+
+    def done(self) -> None:
+        with suppress(BrokenPipeError):
+            os.write(self._write, b" done")
+        os.close(self._write)
+        with suppress(ChildProcessError):
+            os.waitpid(self.pid, 0)
+
+
+def _watch(told_by: int, after_a_kill: Callable[[int, bool], None]) -> None:
+    # Not in the caller's process group or session: a caller that kills secret-run often kills the whole group.
+    os.setsid()
+    null = os.open(os.devnull, os.O_RDWR)
+    os.dup2(null, 0)
+    os.dup2(null, 1)
+    told = b""
+    while chunk := os.read(told_by, 64):
+        told += chunk
+    if told.endswith(b" started"):
+        pid, own_group, _ = told.split()
+        after_a_kill(int(pid), own_group == b"1")
 
 
 def scan_start() -> float:
@@ -97,6 +159,7 @@ def execute(
     needles: Mapping[str, list[bytes]],
     base: Path,
     program: str | None = None,
+    guard: _Guard | None = None,
 ) -> tuple[int, dict[str, set[str]]]:
     """Start the command, or the program for its first word, with each value in its environment or in a file."""
     run_dir = None
@@ -119,7 +182,7 @@ def execute(
                 env_values[secret.env] = os.fsdecode(value)
         argv = [command[0], *(_fill_paths(arg, paths) for arg in command[1:])]
         env = build_env(parent_env, profile.passthrough, env_values)
-        return start_and_wait(argv, env, needles, program, stdin, profile.linger)
+        return start_and_wait(argv, env, needles, program, stdin, profile.linger, guard)
     finally:
         if run_dir:
             run_dir.remove()
@@ -138,6 +201,7 @@ def start_and_wait(
     program: str | None = None,
     stdin: bytes | None = None,
     linger: Linger = "stop",
+    guard: _Guard | None = None,
 ) -> tuple[int, dict[str, set[str]]]:
     """The exit status, and the secrets redacted from stdout and stderr; with no secrets the command keeps the terminal."""
     pipe = subprocess.PIPE if needles else None
@@ -164,6 +228,8 @@ def start_and_wait(
     except OSError as e:
         sys.stderr.write(f"secret-run: {argv[0]}: {e.strerror}\n")
         return 126, {}
+    if guard:
+        guard.started(child.pid, own_group)
     streams = {"stdout": (child.stdout, 1), "stderr": (child.stderr, 2)}
     redactors = {name: Redactor(needles) for name, (stream, _) in streams.items() if stream is not None}
     relays = [
@@ -177,16 +243,25 @@ def start_and_wait(
         returncode = child.wait()
         # Not without secrets: nothing is looked for afterwards, and nothing holds a value.
         if needles:
-            _end_what_it_left(argv[0], child.pid if own_group else None, Finder(needles), started, linger)
+            helpers = {guard.pid} if guard else set()
+            _end_what_it_left(argv[0], child.pid if own_group else None, Finder(needles), started, linger, helpers)
     for relay in relays:
         relay.join(STOP_SECONDS)
     return exit_status(returncode), {name: redactor.found for name, redactor in redactors.items()}
 
 
-def _end_what_it_left(command: str, pgid: int | None, finder: Finder, since: float, linger: Linger) -> None:
+def _end_what_it_left(
+    command: str,
+    pgid: int | None,
+    finder: Finder,
+    since: float,
+    linger: Linger,
+    helpers: Collection[int] = (),
+    grace: float = GRACE_SECONDS,
+) -> None:
     """Wait for what the command left running, then stop it unless the profile keeps it."""
-    deadline = time.monotonic() + GRACE_SECONDS
-    while (left := _left_running(pgid, finder, since)) is not None and time.monotonic() < deadline:
+    deadline = time.monotonic() + grace
+    while (left := _left_running(pgid, finder, since, helpers)) is not None and time.monotonic() < deadline:
         time.sleep(0.1)
     if left is None:
         return
@@ -194,28 +269,31 @@ def _end_what_it_left(command: str, pgid: int | None, finder: Finder, since: flo
     found = found or "what it started"
     if linger == "keep":
         sys.stderr.write(
-            f"secret-run: {found} still running {GRACE_SECONDS} s after {command} ended, which the profile allows;"
+            f"secret-run: {found} still running {grace:g} s after {command} ended, which the profile allows;"
             " files written after this are not looked at\n"
         )
         return
     for signum in (signal.SIGTERM, signal.SIGKILL):
         _signal(pgid, left, signum)
         stop_by = time.monotonic() + STOP_SECONDS
-        while (left := _left_running(pgid, finder, since)) is not None and time.monotonic() < stop_by:
+        while (left := _left_running(pgid, finder, since, helpers)) is not None and time.monotonic() < stop_by:
             time.sleep(0.05)
         if left is None:
             break
-    sys.stderr.write(f"secret-run: stopped {found}, still running {GRACE_SECONDS} s after {command} ended\n")
+    sys.stderr.write(f"secret-run: stopped {found}, still running {grace:g} s after {command} ended\n")
 
 
-def _left_running(pgid: int | None, finder: Finder, since: float) -> dict[processes.Process, set[str]] | None:
+def _left_running(
+    pgid: int | None, finder: Finder, since: float, helpers: Collection[int]
+) -> dict[processes.Process, set[str]] | None:
     """What is left of the command's process group, and what it started elsewhere that holds a value; None if nothing."""
     _reap()
     me = os.getpid()
     holding = {}
     for proc in processes.running():
+        started_here = proc.pgid == pgid or proc.ppid == me or (proc.ppid == 1 and proc.started >= since - 1)
         # Not every process that holds a value: another run of the same secrets has its own, which it waits for.
-        if proc.pid != me and (proc.pgid == pgid or proc.ppid == me or (proc.ppid == 1 and proc.started >= since - 1)):
+        if started_here and proc.pid != me and proc.pid not in helpers:
             data = processes.held(proc.pid)
             holding[proc] = finder.names_in(data, normalize(data))
     left = {proc: names for proc, names in holding.items() if names or proc.pgid == pgid}
