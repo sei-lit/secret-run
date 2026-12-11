@@ -15,7 +15,7 @@ from pathlib import Path
 
 from secret_run import tempfiles
 from secret_run.declaration import Declaration, DeclarationError, Profile
-from secret_run.redact import variants
+from secret_run.matching import forms
 from secret_run.runner import execute, fetch_secrets, scan_start
 from secret_run.scan import scan, stamps
 
@@ -101,7 +101,7 @@ def run(
     base = tempfiles.base_dir()
     tempfiles.remove_abandoned(base)
     values = {name: fake_like(value) for name, value in fetch_secrets(decl, profile).items()}
-    needles = {name: variants(value) for name, value in values.items()}
+    needles = {name: forms(value) for name, value in values.items()}
     folders = _outermost([*profile.scan, decl.path.parent, Path(tempfile.gettempdir()), *look_in])
     started = scan_start()
     earlier = stamps(folders, started, skip=base)
