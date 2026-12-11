@@ -10,7 +10,7 @@ tests run with dummy values and fake commands only.
 secret-run <profile> [--file NAME]... -- <command> [args...]
 secret-run canary <profile> [--file NAME]... [--look-in DIR]... -- <command> [args...]
 secret-run check
-secret-run hook
+secret-run hook [--no-refuse]
 <command> | secret-run redact
 ```
 
@@ -395,18 +395,35 @@ exits with 1. To keep the command's exit code, use it as
 `set -o pipefail; COMMAND 2>&1 | secret-run redact`. Each byte is compared with the index by
 HMAC, so a command that prints many megabytes takes seconds longer.
 
-Before a `Bash` command runs, the hook rewrites `COMMAND` as
-`set -o pipefail; COMMAND 2>&1 | secret-run redact`, and a `Monitor` command as
-`COMMAND 2>&1 | secret-run redact`. So the output of a call that fails, which `PostToolUse`
-cannot replace, and the lines of a `Monitor` are redacted too, and a `Bash` call keeps the
-command's exit code. Standard error comes out with standard output.
+Before a `Bash` command runs, the hook sends the output of each simple command in it through
+`secret-run redact`: `make build && make test` becomes
+`set -o pipefail; make build 2>&1 | secret-run redact && make test 2>&1 | secret-run redact`.
+A `Monitor` command `COMMAND` becomes `COMMAND 2>&1 | secret-run redact`. So the output of a
+call that fails, which `PostToolUse` cannot replace, and the lines of a `Monitor` are redacted
+too, and a `Bash` call keeps its exit code. Standard error comes out with standard output.
 
-- It rewrites only one simple command, such as `make build`, or for `Monitor` a pipeline of
-  them. A command with `;`, `&&`, `||`, `&`, a redirection, `$(...)`, a comment or more than one
-  line is left as it is, and so is a `Bash` pipeline, whose exit code `pipefail` could change.
-  So are `cd`, `export`, `source` and the other builtins that change the shell, whose change a
-  pipeline would lose.
-- It never decides a permission. Claude Code checks the rewritten command against its rules, so
+- For `Bash` it rewrites a list of simple commands joined by `&&`, `||` or `;`, each of which may
+  end with `2>&1`. `cd`, `export`, `source`, assignments and the other builtins that change the
+  shell are kept as they are, as a pipeline would lose their change; so is a command that ends
+  with `2>&1 | secret-run redact` already.
+- It leaves as it is a command with a pipe, another redirection, `&`, `$(...)` or backquotes, a
+  loop or other compound command, a group in braces or parentheses, a comment, or more than one
+  line. Not a pipeline: `pipefail` would make the failure of an earlier part the call's, such as
+  that of a command before `head`. Not a group around the whole command: Claude Code 2.1.345
+  refuses to run a group in braces or parentheses that it cannot check before it runs, and asks
+  before it runs `bash -c '...'`.
+- **For 30 minutes after a run with secrets, and while one goes on, it refuses a `Bash` or
+  `Monitor` call that it cannot rewrite**, with a reason that tells Claude how to send it instead:
+  as simple commands joined by `&&`, `||` or `;`, or in a script. A run notes the time when it
+  starts, every minute while it goes on, and when it ends. When the hook cannot read its folder,
+  it takes a secret to have just been used. A call that prints nothing, such as `cd sub`, is not
+  refused. `secret-run hook --no-refuse` lets such calls run as they are.
+- In trials with Claude Code 2.1.345 (`claude -p`), Claude rewrote every refused call in the next
+  one: 13 refused calls in 24 sessions of four small tasks, with two models, no call refused
+  twice and no task given up. A list that failed with a value in its output, which reached
+  Claude as it was before this, reached it redacted, with its exit code. The same held with
+  `--permission-mode auto`, and for a `Monitor` command.
+- It never asks for a permission. Claude Code checks the rewritten command against its rules, so
   allow the two parts that it adds (below), or every `Bash` call asks first.
 - Each time it runs before a tool, it notes the time. A run with secrets that Claude Code starts
   (`CLAUDECODE` is set) warns when the hook has not run in the last 10 minutes, and with
@@ -416,9 +433,9 @@ command's exit code. Standard error comes out with standard output.
 Add this to a Claude Code settings file, such as `~/.claude/settings.json`. With no `matcher`
 the hook runs for every tool, not only `Bash`, and returns each result in the shape it got.
 It has been tried with Claude Code 2.1.340 on `Bash` and `Read` results; the documentation
-does not give the shapes of the other tools' results. The rewriting was tried with Claude Code
-2.1.345 by a hook that rewrote commands the same way. `secret-run` must be on the `PATH` that
-Claude Code starts hooks with, and on the `PATH` of its `Bash` tool.
+does not give the shapes of the other tools' results. The rewriting and the refusing were tried
+with Claude Code 2.1.345 (see above). `secret-run` must be on the `PATH` that Claude Code starts
+hooks with, and on the `PATH` of its `Bash` tool.
 
 ```json
 {
@@ -460,11 +477,14 @@ What the hook does not cover, according to Claude Code's hooks documentation:
 
 - A tool call that fails, such as a `Bash` command that exits with a code other than 0
   (including 86), runs `PostToolUseFailure` hooks instead, which cannot replace the result. Only
-  a command that the hook rewrote before it ran is redacted then.
+  a command that the hook rewrote before it ran is redacted then. Such a call that the hook
+  could not rewrite is refused only in the 30 minutes after a run with secrets (or with
+  `--no-refuse`, never); after that a value that a run left in a file can reach Claude through
+  it.
 - Lines that the `Monitor` tool feeds to Claude are redacted only when the hook rewrote the
   command. The documentation describes no hook that can replace them afterwards.
-- The documentation describes limits on `updatedInput` in auto mode; the rewriting was not
-  tried there.
+- The documentation describes limits on `updatedInput` in auto mode. The rewriting worked there
+  with `claude -p`; it was not tried in an interactive session.
 - It changes only what Claude reads. Files the tool wrote and telemetry such as OpenTelemetry
   keep the original.
 - A value cut in two, for example where a long result is shortened, is not found: only whole

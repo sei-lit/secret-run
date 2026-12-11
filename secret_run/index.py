@@ -19,7 +19,7 @@ from secret_run.matching import MIN_LENGTH, Span, View, forms, merged, needles, 
 HEAD = MIN_LENGTH
 KEEP_SECONDS = 30 * 24 * 60 * 60
 KEY = "key"
-HEARD = "hook-heard"
+HEARD, USED = "hook-heard", "used"
 PROFILES, PROFILE_HOME = "profiles", "home"
 SUFFIX = ".index.json"
 
@@ -58,15 +58,32 @@ def record(values: Mapping[str, bytes]) -> None:
 
 def heard() -> None:
     """Note that the hook has just run, which a run under Claude Code checks for."""
-    directory = state_dir()
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _check(directory)
-    (directory / HEARD).touch()
+    _note(HEARD)
 
 
 def last_heard() -> float | None:
+    return _last(HEARD)
+
+
+def used() -> None:
+    """Note that a run has secrets now, which the hook can refuse commands for a while after."""
+    _note(USED)
+
+
+def last_used() -> float | None:
+    return _last(USED)
+
+
+def _note(name: str) -> None:
+    directory = state_dir()
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _check(directory)
+    (directory / name).touch(mode=0o600)
+
+
+def _last(name: str) -> float | None:
     try:
-        return (state_dir() / HEARD).stat().st_mtime
+        return (state_dir() / name).stat().st_mtime
     except FileNotFoundError:
         return None
 

@@ -18,7 +18,7 @@ USAGE = """\
 usage: secret-run <profile> [--file NAME]... -- <command> [args...]
        secret-run canary <profile> [--file NAME]... [--look-in DIR]... -- <command> [args...]
        secret-run check
-       secret-run hook
+       secret-run hook [--no-refuse]
        <command> | secret-run redact
 """
 EXIT_NOT_STARTED = 2
@@ -33,8 +33,8 @@ def main(argv: list[str] | None = None) -> int:
     if args[:1] in (["-h"], ["--help"]):
         sys.stdout.write(USAGE)
         return 0
-    if args == ["hook"]:
-        return hook.main(sys.stdin.buffer, sys.stdout)
+    if args in (["hook"], ["hook", "--no-refuse"]):
+        return hook.main(sys.stdin.buffer, sys.stdout, refuse=len(args) == 1)
     if args == ["redact"]:
         return pipe.main(sys.stdin.fileno(), sys.stdout.fileno())
     try:
