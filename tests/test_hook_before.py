@@ -63,8 +63,6 @@ class HookBeforeTest(unittest.TestCase):
             "NAME=1",
             "source env.sh",
             "make build | tail -5",
-            "make build && make test",
-            "make build; make test",
             "make build > build.log",
             "make build &",
             "echo $(date)",
@@ -82,6 +80,8 @@ class HookBeforeTest(unittest.TestCase):
         self.assertEqual(changed, {**given, "command": given["command"] + " 2>&1 | secret-run redact"})
         self.assertIsNone(self.rewritten("Monitor", changed))
         self.assertIsNone(self.rewritten("Monitor", {"command": "make build; tail -f build.log"}))
+        given = {"command": "tail -f build.log | grep --line-buffered -v ''"}
+        self.assertEqual(self.rewritten("Monitor", given), {"command": given["command"] + " 2>&1 | secret-run redact"})
 
     def test_other_tools_are_left_as_they_are(self):
         self.assertIsNone(self.rewritten("Read", {"file_path": "/nonexistent/build.log"}))

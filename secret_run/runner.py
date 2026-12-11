@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import glob
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -24,6 +25,8 @@ from secret_run.source import CommandSource, FetchError
 
 EXIT_FOUND = 86
 HOOK_SECONDS = 10 * 60
+# Less than the hook's REFUSE_SECONDS, so that it refuses commands for as long as a run with secrets goes on.
+USE_SECONDS = 60
 # How long to wait, after the command has ended, for what it started in the background.
 GRACE_SECONDS = 5
 STOP_SECONDS = 2
@@ -69,6 +72,7 @@ def run(
             index.record(values)
         except (OSError, index.StateError) as e:
             sys.stderr.write(f"secret-run: the hook will not find these secrets, as their index could not be written: {e}\n")
+        _note_use()
     needles = {name: forms(value) for name, value in values.items()}
     started = scan_start()
     folders = homes.folders(decl, profile)
@@ -110,6 +114,8 @@ def run(
     finally:
         if guard:
             guard.done()
+        if values:
+            _note_use()
 
 
 def _check_hook(decl: Declaration) -> None:
@@ -161,11 +167,21 @@ def _watch(told_by: int, after_a_kill: Callable[[int, bool], None]) -> None:
     os.dup2(null, 0)
     os.dup2(null, 1)
     told = b""
-    while chunk := os.read(told_by, 64):
+    while True:
+        if not select.select([told_by], [], [], USE_SECONDS)[0]:
+            _note_use()
+            continue
+        if not (chunk := os.read(told_by, 64)):
+            break
         told += chunk
     if told.endswith(b" started"):
         pid, own_group, _ = told.split()
         after_a_kill(int(pid), own_group == b"1")
+
+
+def _note_use() -> None:
+    with suppress(OSError, index.StateError):
+        index.used()
 
 
 def scan_start() -> float:
