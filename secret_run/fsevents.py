@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import ctypes
 import os
+import shutil
 import sys
 import tempfile
 import threading
 from collections.abc import Callable
-from contextlib import suppress
 from pathlib import Path
 
 # Not the changes since the start alone: the system records a change made within seconds of an earlier change to the
@@ -51,39 +51,54 @@ def main(args: list[str]) -> int:
     # Unix time, not the CFAbsoluteTime that the header names: given that, the macOS this was tried on returned 0.
     earlier = services.FSEventsGetLastEventIdForDeviceBeforeTime(os.stat(roots[0]).st_dev, began - EARLIER_SECONDS)
     since = earlier if 0 < earlier <= start else start
-    end = _now(libraries)
-    out, done = sys.stdout.buffer, threading.Event()
+    folder, end_file, end = None, b"", _AFTER_EVERY_CHANGE
+    try:
+        folder = tempfile.mkdtemp(prefix="secret-run-")
+        end_file, end = _mark_the_end(libraries, folder)
+    except OSError as e:
+        sys.stderr.write(f"secret-run: could not tell which file changes came after the command ended, so any that the system dropped are reported: {e}\n")
+    out, done, reached_the_end, dropped_later = sys.stdout.buffer, threading.Event(), threading.Event(), []
 
     def heard(path: bytes, flags: int, change: int) -> None:
         if flags & _HISTORY_DONE:
             done.set()
-        # On a busy Mac, what other programs change while this reads is dropped in most runs. The command had ended by then.
-        elif not (flags & _LOST == _DROPPED_HERE and change > end):
+        elif flags & _LOST == _DROPPED_HERE and change > end:
+            dropped_later.append(path)
+        else:
+            if path == end_file and change <= end:
+                reached_the_end.set()
             out.write((b"lost\0" if flags & _LOST else b"path\0") + path + b"\0")
 
     finished = _listen(libraries, roots, since, heard, done, WAIT_SECONDS)
+    if folder:
+        shutil.rmtree(folder, ignore_errors=True)
     if finished is None:
         return 1
+    # On a busy Mac, what other programs change while this reads is dropped in most runs. The id of a drop is not that of the
+    # first change dropped, so one that began before the end is told by the change to end_file, which is then missing too.
+    if not reached_the_end.is_set():
+        out.write(b"".join(b"lost\0" + path + b"\0" for path in dropped_later))
     out.write(b"" if finished else b"unfinished\0\0")
     out.flush()
     return 0
 
 
-def _now(libraries: tuple[ctypes.CDLL, ctypes.CDLL, ctypes.CDLL]) -> int:
-    """An id larger than that of each change made before this is called; the largest there is when the system does not tell."""
+def _mark_the_end(libraries: tuple[ctypes.CDLL, ctypes.CDLL, ctypes.CDLL], folder: str) -> tuple[bytes, int]:
+    """Makes a file in folder. Its path and the id of that change, which is larger than that of each change made before."""
     # Not FSEventsGetCurrentEventId: it does not count a change that the system has yet to take from the kernel.
-    ids, done = [], threading.Event()
+    file, ids, done = Path(folder).resolve() / "end", [], threading.Event()
 
     def heard(path: bytes, _flags: int, change: int) -> None:
-        if path.endswith(b"/now"):
+        if path == os.fsencode(file):
             ids.append(change)
             done.set()
 
-    with suppress(OSError), tempfile.TemporaryDirectory(prefix="secret-run-") as folder:
-        since = libraries[0].FSEventsGetCurrentEventId()
-        Path(folder, "now").touch()
-        _listen(libraries, [os.path.realpath(folder)], since, heard, done, END_SECONDS)
-    return min(ids, default=_AFTER_EVERY_CHANGE)
+    since = libraries[0].FSEventsGetCurrentEventId()
+    file.touch()
+    _listen(libraries, [str(file.parent)], since, heard, done, END_SECONDS)
+    if not ids:
+        raise TimeoutError(f"the system did not tell of a new file in {END_SECONDS} seconds")
+    return os.fsencode(file), min(ids)
 
 
 def _listen(

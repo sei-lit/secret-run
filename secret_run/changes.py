@@ -108,6 +108,7 @@ def _ask_the_system(args: list[str], timeout: float) -> str:
         check=True,
         timeout=timeout,
     )
+    sys.stderr.write(os.fsdecode(done.stderr))
     return os.fsdecode(done.stdout)
 
 

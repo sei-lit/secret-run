@@ -112,16 +112,23 @@ DROPPED_HERE, DROPPED_BY_THE_KERNEL, LOOK_AGAIN, IDS_WRAPPED, HISTORY_DONE = 0x3
 class IncompleteRecordTest(unittest.TestCase):
     END = 1000
 
-    def recorded(self, *changes_heard: tuple[str, int, int], finished: bool = True, end: int | None = END):
-        """What is looked at and said when the system tells of these changes, and of a change made as the command ended with the id end."""
+    def recorded(self, *changes_heard: tuple[str, int, int], finished: bool = True, end: int | None = END, end_again: int | None = END):
+        """What is looked at and said when the system tells of these changes.
+
+        The file made as the command ends has the id end when it is made, and end_again in the record; None is for not told.
+        """
+        end_files = []
 
         def listen(_libraries, roots, _since, heard, _done, _seconds):
             if roots != ["/"]:  # the folder in which the time of the end is learned
+                end_files.append(f"{roots[0]}/end".encode())
                 if end is not None:
-                    heard(f"{roots[0]}/now".encode(), 0, end)
+                    heard(end_files[0], 0, end)
                 return end is not None
             for path, flags, change in changes_heard:
                 heard(path.encode(), flags, change)
+            if end_again is not None:
+                heard(end_files[0], 0, end_again)
             heard(b"/", HISTORY_DONE, 0)
             return finished
 
@@ -139,7 +146,10 @@ class IncompleteRecordTest(unittest.TestCase):
             mock.patch.object(processes, "open_for_writing", return_value=set()),
             contextlib.redirect_stderr(stderr),
         ):
-            return changes._recorded(["/"], changes.Mark(0.0, 1)), stderr.getvalue()
+            paths = changes._recorded(["/"], changes.Mark(0.0, 1))
+        for file in end_files:
+            self.assertFalse(Path(file.decode()).parent.exists())
+        return paths - {file.decode() for file in end_files}, stderr.getvalue()
 
     def test_changes_dropped_while_the_record_is_read_after_the_command_are_not_reported(self):
         paths, said = self.recorded(("/a/x.log", 0, 990), ("/", DROPPED_HERE, 1001), ("/a/later.log", 0, 1002), ("/", DROPPED_HERE, 5000))
@@ -159,9 +169,31 @@ class IncompleteRecordTest(unittest.TestCase):
                 self.assertEqual(paths, {"/a/x.log"})
                 self.assertIn("the system did not record every change in /, so", said)
 
+    def test_a_drop_that_may_have_begun_before_the_end_is_reported(self):
+        for what, end_again in {"the file made at the end was dropped too": None, "only a later change to it was told": 1002}.items():
+            with self.subTest(what):
+                _, said = self.recorded(("/a/x.log", 0, 990), ("/", DROPPED_HERE, 1001), end_again=end_again)
+                self.assertEqual(said, "secret-run: the system did not record every change in /, so files there may not have been looked at\n")
+
     def test_a_drop_is_reported_when_the_time_of_the_end_is_not_known(self):
         _, said = self.recorded(("/", DROPPED_HERE, 5000), end=None)
+        self.assertIn("so any that the system dropped are reported: the system did not tell of a new file in 5 seconds\n", said)
         self.assertIn("the system did not record every change in /, so", said)
+
+    def test_a_drop_is_reported_when_the_file_that_tells_the_end_cannot_be_made(self):
+        with mock.patch.object(tempfile, "mkdtemp", side_effect=OSError(28, "No space left on device")):
+            _, said = self.recorded(("/", DROPPED_HERE, 5000), end_again=None)
+        self.assertIn("so any that the system dropped are reported: [Errno 28] No space left on device\n", said)
+        self.assertIn("the system did not record every change in /, so", said)
+
+    def test_what_the_reader_of_the_record_says_is_shown(self):
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(changes.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"secret-run: a reason\n")),
+            contextlib.redirect_stderr(stderr),
+        ):
+            changes._ask_the_system(["now"], timeout=1)
+        self.assertEqual(stderr.getvalue(), "secret-run: a reason\n")
 
     def test_a_record_that_took_too_long_to_read_is_reported(self):
         paths, said = self.recorded(("/a/x.log", 0, 990), finished=False)
@@ -208,11 +240,13 @@ class IncompleteRecordTest(unittest.TestCase):
             before = [f"before-{i}" for i in range(500)]
             for name in before:
                 Path(folder, name).touch()
-            end = fsevents._now(libraries)
-            Path(folder, "after").touch()
-            fsevents._now(libraries)  # so that the system has the change by the time that the record is read
-            self.assertTrue(fsevents._listen(libraries, [os.path.realpath(folder)], start, heard, done, 60))
+            with tempfile.TemporaryDirectory(dir=folder) as a, tempfile.TemporaryDirectory() as b:
+                _, end = fsevents._mark_the_end(libraries, a)
+                Path(folder, "after").touch()
+                fsevents._mark_the_end(libraries, b)  # so that the system has the change by the time that the record is read
+                self.assertTrue(fsevents._listen(libraries, [os.path.realpath(folder)], start, heard, done, 60))
         self.assertLess(max(ids[name] for name in before), end)
+        self.assertEqual(ids["end"], end)
         self.assertGreater(ids["after"], end)
 
     def test_a_folder_whose_changes_the_system_did_not_all_record_is_named_once(self):

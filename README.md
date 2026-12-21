@@ -109,10 +109,11 @@ How `secret-run` learns which files changed under your home and in the temporary
 - When changes made in a folder while the command ran may be missing from the record,
   `secret-run` says so, once per run: when the system says that it dropped some, or when reading
   the record takes more than two minutes. The exit code stays the same.
-- What the system drops while the record is read, after the command has ended, is not reported.
-  On a busy Mac that happens in most runs: in 3 trials the system said so 3,972 to 21,858 times,
-  and the record had all of the 1,800 files written just before, also the 300 that were written to
-  again meanwhile. So what a program writes only after the command has ended may not be looked at.
+- What the system drops while the record is read, after the command has ended, is not reported, as
+  that happens in most runs on a busy Mac. To tell the two apart, `secret-run` makes a file when
+  the command ends: a drop is left out only when it comes after that file and the record has the
+  file. So what a program writes only after the command has ended may not be looked at, and
+  `secret-run` does not say so.
 - Elsewhere, such as on Linux, it walks those folders, without going into another file system.
   That takes as long as walking a `scan` folder of the same size (above), on every run.
 - Every file of yours that changed there while the command ran is read, whichever program wrote
