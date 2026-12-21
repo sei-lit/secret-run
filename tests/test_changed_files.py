@@ -1,6 +1,7 @@
 """After a run, the files of yours that changed under your home, in the temporary folder and beside the declaration are looked at, without scan."""
 
 import contextlib
+import gc
 import io
 import os
 import shutil
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import weakref
 from pathlib import Path
 from unittest import mock
 
@@ -178,6 +180,18 @@ class IncompleteRecordTest(unittest.TestCase):
             mock.patch.object(processes, "open_for_writing", lambda: set(is_open)),
         ):
             self.assertEqual(changes._recorded(["/home/a"], changes.Mark(0.0, 1)), {"/home/a/daemon.log"})
+
+    @unittest.skipUnless(sys.platform == "darwin", "FSEvents is a part of macOS")
+    def test_what_the_system_calls_is_still_there_when_it_calls_late(self):
+        def heard(_path, _flags, _change):
+            pass
+
+        kept, done = weakref.ref(heard), threading.Event()
+        done.set()
+        fsevents._listen(fsevents._load(), [os.path.realpath(tempfile.gettempdir())], 2**64 - 1, heard, done, 1)
+        del heard
+        gc.collect()
+        self.assertIsNotNone(kept())
 
     @unittest.skipUnless(sys.platform == "darwin", "FSEvents is a part of macOS")
     def test_the_system_gives_a_change_before_the_end_a_smaller_id_and_one_after_it_a_larger_one(self):

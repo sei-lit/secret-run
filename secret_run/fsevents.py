@@ -36,6 +36,9 @@ _CALLBACK = ctypes.CFUNCTYPE(
     ctypes.POINTER(ctypes.c_uint64),
 )
 
+# Never freed: the system may call one after its stream is stopped, and the process then crashes.
+_callbacks = []
+
 
 def main(args: list[str]) -> int:
     """`now` prints the id of the latest change; `since ID TIME ROOT...` prints, NUL-separated, a kind and a path for each change."""
@@ -101,6 +104,7 @@ def _listen(
                 heard(paths[i], flags[i], ids[i])
 
     callback = _CALLBACK(called)
+    _callbacks.append(callback)
     names = [foundation.CFStringCreateWithCString(None, os.fsencode(root), _UTF8) for root in roots]
     array = foundation.CFArrayCreate(
         None, (ctypes.c_void_p * len(names))(*names), len(names), ctypes.addressof(ctypes.c_void_p.in_dll(foundation, "kCFTypeArrayCallBacks"))
