@@ -1,16 +1,20 @@
 """After a run, the files of yours that changed under your home, in the temporary folder and beside the declaration are looked at, without scan."""
 
 import contextlib
+import gc
 import io
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import unittest
+import weakref
 from pathlib import Path
 from unittest import mock
 
-from secret_run import changes, processes
+from secret_run import changes, fsevents, processes
 from tests.harness import COMMANDS, Harness
 
 PROFILES = f"""
@@ -102,7 +106,149 @@ class ChangedFilesTest(unittest.TestCase):
 
 
 
+DROPPED_HERE, DROPPED_BY_THE_KERNEL, LOOK_AGAIN, IDS_WRAPPED, HISTORY_DONE = 0x3, 0x5, 0x1, 0x8, 0x10
+
+
 class IncompleteRecordTest(unittest.TestCase):
+    END = 1000
+
+    def recorded(self, *changes_heard: tuple[str, int, int], finished: bool = True, end: int | None = END, end_again: int | None = END):
+        """What is looked at and said when the system tells of these changes.
+
+        The file made as the command ends has the id end when it is made, and end_again in the record; None is for not told.
+        """
+        end_files = []
+
+        def listen(_libraries, roots, _since, heard, _done, _seconds):
+            if roots != ["/"]:  # the folder in which the time of the end is learned
+                end_files.append(f"{roots[0]}/end".encode())
+                if end is not None:
+                    heard(end_files[0], 0, end)
+                return end is not None
+            for path, flags, change in changes_heard:
+                heard(path.encode(), flags, change)
+            if end_again is not None:
+                heard(end_files[0], 0, end_again)
+            heard(b"/", HISTORY_DONE, 0)
+            return finished
+
+        def ask(args, timeout):
+            out = io.TextIOWrapper(io.BytesIO())
+            with mock.patch.object(fsevents, "_load", return_value=(mock.MagicMock(**services), None, None)), contextlib.redirect_stdout(out):
+                self.assertEqual(fsevents.main(args), 0)
+            return out.buffer.getvalue().decode()
+
+        services = {"FSEventsGetLastEventIdForDeviceBeforeTime.return_value": 0, "FSEventsGetCurrentEventId.return_value": 900}
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(fsevents, "_listen", listen),
+            mock.patch.object(changes, "_ask_the_system", ask),
+            mock.patch.object(processes, "open_for_writing", return_value=set()),
+            contextlib.redirect_stderr(stderr),
+        ):
+            paths = changes._recorded(["/"], changes.Mark(0.0, 1))
+        for file in end_files:
+            self.assertFalse(Path(file.decode()).parent.exists())
+        return paths - {file.decode() for file in end_files}, stderr.getvalue()
+
+    def test_changes_dropped_while_the_record_is_read_after_the_command_are_not_reported(self):
+        paths, said = self.recorded(("/a/x.log", 0, 990), ("/", DROPPED_HERE, 1001), ("/a/later.log", 0, 1002), ("/", DROPPED_HERE, 5000))
+        self.assertEqual(paths, {"/a/x.log", "/a/later.log"})
+        self.assertEqual(said, "")
+
+    def test_changes_that_may_have_been_dropped_while_the_command_ran_are_reported(self):
+        for what, lost in {
+            "dropped before the end": ("/", DROPPED_HERE, 999),
+            "dropped by the kernel, before the system gave it an id": ("/", DROPPED_BY_THE_KERNEL, 5000),
+            "dropped by both": ("/", DROPPED_HERE | DROPPED_BY_THE_KERNEL, 5000),
+            "a folder to look through again for a reason not given": ("/", LOOK_AGAIN, 5000),
+            "ids that started again": ("/", IDS_WRAPPED, 5000),
+        }.items():
+            with self.subTest(what):
+                paths, said = self.recorded(("/a/x.log", 0, 990), lost, ("/", DROPPED_HERE, 5001))
+                self.assertEqual(paths, {"/a/x.log"})
+                self.assertIn("the system did not record every change in /, so", said)
+
+    def test_a_drop_that_may_have_begun_before_the_end_is_reported(self):
+        for what, end_again in {"the file made at the end was dropped too": None, "only a later change to it was told": 1002}.items():
+            with self.subTest(what):
+                _, said = self.recorded(("/a/x.log", 0, 990), ("/", DROPPED_HERE, 1001), end_again=end_again)
+                self.assertEqual(said, "secret-run: the system did not record every change in /, so files there may not have been looked at\n")
+
+    def test_a_drop_is_reported_when_the_time_of_the_end_is_not_known(self):
+        _, said = self.recorded(("/", DROPPED_HERE, 5000), end=None)
+        self.assertIn("so any that the system dropped are reported: the system did not tell of a new file in 5 seconds\n", said)
+        self.assertIn("the system did not record every change in /, so", said)
+
+    def test_a_drop_is_reported_when_the_file_that_tells_the_end_cannot_be_made(self):
+        with mock.patch.object(tempfile, "mkdtemp", side_effect=OSError(28, "No space left on device")):
+            _, said = self.recorded(("/", DROPPED_HERE, 5000), end_again=None)
+        self.assertIn("so any that the system dropped are reported: [Errno 28] No space left on device\n", said)
+        self.assertIn("the system did not record every change in /, so", said)
+
+    def test_what_the_reader_of_the_record_says_is_shown(self):
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(changes.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"secret-run: a reason\n")),
+            contextlib.redirect_stderr(stderr),
+        ):
+            changes._ask_the_system(["now"], timeout=1)
+        self.assertEqual(stderr.getvalue(), "secret-run: a reason\n")
+
+    def test_a_record_that_took_too_long_to_read_is_reported(self):
+        paths, said = self.recorded(("/a/x.log", 0, 990), finished=False)
+        self.assertEqual(paths, {"/a/x.log"})
+        self.assertIn("the system did not record every change in /, so", said)
+
+    def test_a_file_that_is_closed_while_the_record_is_read_is_looked_at(self):
+        is_open = {"/home/a/daemon.log"}
+
+        def ask(_args, timeout):
+            is_open.clear()
+            return ""
+
+        with (
+            mock.patch.object(changes, "_ask_the_system", ask),
+            mock.patch.object(processes, "open_for_writing", lambda: set(is_open)),
+        ):
+            self.assertEqual(changes._recorded(["/home/a"], changes.Mark(0.0, 1)), {"/home/a/daemon.log"})
+
+    @unittest.skipUnless(sys.platform == "darwin", "FSEvents is a part of macOS")
+    def test_what_the_system_calls_is_still_there_when_it_calls_late(self):
+        def heard(_path, _flags, _change):
+            pass
+
+        kept, done = weakref.ref(heard), threading.Event()
+        done.set()
+        fsevents._listen(fsevents._load(), [os.path.realpath(tempfile.gettempdir())], 2**64 - 1, heard, done, 1)
+        del heard
+        gc.collect()
+        self.assertIsNotNone(kept())
+
+    @unittest.skipUnless(sys.platform == "darwin", "FSEvents is a part of macOS")
+    def test_the_system_gives_a_change_before_the_end_a_smaller_id_and_one_after_it_a_larger_one(self):
+        libraries, ids, done = fsevents._load(), {}, threading.Event()
+
+        def heard(path, flags, change):
+            if flags & HISTORY_DONE:
+                done.set()
+            else:
+                ids.setdefault(os.path.basename(path).decode(), change)
+
+        with tempfile.TemporaryDirectory() as folder:
+            start = libraries[0].FSEventsGetCurrentEventId()
+            before = [f"before-{i}" for i in range(500)]
+            for name in before:
+                Path(folder, name).touch()
+            with tempfile.TemporaryDirectory(dir=folder) as a, tempfile.TemporaryDirectory() as b:
+                _, end = fsevents._mark_the_end(libraries, a)
+                Path(folder, "after").touch()
+                fsevents._mark_the_end(libraries, b)  # so that the system has the change by the time that the record is read
+                self.assertTrue(fsevents._listen(libraries, [os.path.realpath(folder)], start, heard, done, 60))
+        self.assertLess(max(ids[name] for name in before), end)
+        self.assertEqual(ids["end"], end)
+        self.assertGreater(ids["after"], end)
+
     def test_a_folder_whose_changes_the_system_did_not_all_record_is_named_once(self):
         record = "lost\0/home/a\0path\0/home/a/x.log\0lost\0/home/a\0lost\0/tmp/b\0lost\0/home/a\0"
         stderr = io.StringIO()

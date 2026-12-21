@@ -79,6 +79,8 @@ def _within(path: str, folder: str) -> bool:
 
 def _recorded(roots: list[str], since: Mark) -> set[str]:
     """The paths that the system recorded a change of, and the files open for writing, which it records only when closed."""
+    # Not after the record is read: a file closed meanwhile is no longer open, and the record may lack that it was closed.
+    still_open = {path for path in processes.open_for_writing() if any(_within(path, root) for root in roots)}
     try:
         record = _ask_the_system(["since", str(since.change), repr(since.time), *roots], timeout=fsevents.WAIT_SECONDS + 30).split("\0")
     except (OSError, subprocess.SubprocessError) as e:
@@ -93,7 +95,7 @@ def _recorded(roots: list[str], since: Mark) -> set[str]:
     if incomplete:
         # Once for all: on a busy Mac the system says this of the home many times in one record.
         sys.stderr.write(f"secret-run: the system did not record every change in {', '.join(incomplete)}, so files there may not have been looked at\n")
-    return paths | {path for path in processes.open_for_writing() if any(_within(path, root) for root in roots)}
+    return paths | still_open
 
 
 def _ask_the_system(args: list[str], timeout: float) -> str:
@@ -106,6 +108,7 @@ def _ask_the_system(args: list[str], timeout: float) -> str:
         check=True,
         timeout=timeout,
     )
+    sys.stderr.write(os.fsdecode(done.stderr))
     return os.fsdecode(done.stdout)
 
 
