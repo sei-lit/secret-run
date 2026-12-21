@@ -106,10 +106,13 @@ How `secret-run` learns which files changed under your home and in the temporary
   `~/Library/Group Containers`, `~/Library/CloudStorage`, `~/Library/Mobile Documents`, and the
   keychains in `~/Library/Keychains`. So is the system's search index in `~/Library/Metadata`,
   which the record did not have the changes of.
-- When the system says that it did not record every change in a folder, `secret-run` says so,
-  once per run. On a busy Mac it said so of the home in 3 of 4 trials of a minute; in those
-  trials, compared with walking the parts of the home that changed most, the record missed no
-  file outside `~/Library/Metadata`.
+- When changes made in a folder while the command ran may be missing from the record,
+  `secret-run` says so, once per run: when the system says that it dropped some, or when reading
+  the record takes more than two minutes. The exit code stays the same.
+- What the system drops while the record is read, after the command has ended, is not reported.
+  On a busy Mac that happens in most runs: in 3 trials the system said so 3,972 to 21,858 times,
+  and the record had all of the 1,800 files written just before, also the 300 that were written to
+  again meanwhile. So what a program writes only after the command has ended may not be looked at.
 - Elsewhere, such as on Linux, it walks those folders, without going into another file system.
   That takes as long as walking a `scan` folder of the same size (above), on every run.
 - Every file of yours that changed there while the command ran is read, whichever program wrote
